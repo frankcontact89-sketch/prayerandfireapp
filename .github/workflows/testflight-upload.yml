@@ -54,7 +54,7 @@ jobs:
           fi
           echo "Required signing secret names are configured. Certificate validity will be checked on macOS."
 
-      - name: Verify the sole approved internal tester before signing
+      - name: Verify both approved internal testers before signing
         if: inputs.upload == true
         env:
           ASC_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
@@ -82,18 +82,31 @@ jobs:
             return r.json();
           }
           (async()=>{
-            if(!/^[a-f0-9]{64}$/.test(process.env.QA_TESTER_SHA||'')) throw Error('Tester approval configuration missing');
+            const approved=(process.env.QA_TESTER_SHA||'').split(',').map(value=>value.trim().toLowerCase());
+            if(approved.some(value=>!/^[a-f0-9]{64}$/.test(value)) || approved.length>2 || new Set(approved).size!==approved.length)
+              throw Error('Tester approval configuration invalid');
+            // The previous single-tester format is recognized but cannot authorize a two-device upload.
+            if(approved.length!==2) throw Error('Two approved tester entries are required for upload');
+            const expected = new Set(approved);
             const app=await get('/v1/apps/6757282653?fields%5Bapps%5D=bundleId');
             if(app.data?.attributes?.bundleId!=='com.frankcontact89.prayerandfiremobile') throw Error('Existing app record mismatch');
             const groups=await get('/v1/apps/6757282653/betaGroups?limit=100');
             const internal=groups.data.filter(row=>row.attributes.isInternalGroup===true);
-            if(groups.links?.next || internal.length!==1 || internal[0].attributes.publicLinkEnabled!==false) throw Error('Expected one private internal group');
-            const members=await get('/v1/betaGroups/'+encodeURIComponent(internal[0].id)+'/betaTesters?limit=100');
-            if(members.links?.next || members.data.length!==1) throw Error('Expected exactly the approved initial tester');
-            const a=members.data[0].attributes;
-            const digest=createHash('sha256').update(String(a?.email||'').trim().toLowerCase()).digest('hex');
-            if(digest!==process.env.QA_TESTER_SHA) throw Error('Existing tester identity did not match the approved account');
-            console.log('Internal TestFlight audience verified: one approved tester and no public link.');
+            if(groups.links?.next || internal.length!==1 || internal[0].attributes.publicLinkEnabled!==false)
+              throw Error('Expected exactly one private internal group');
+            // Without this on the existing group, upload alone does not distribute the build.
+            if(internal[0].attributes.hasAccessToAllBuilds!==true)
+              throw Error('Existing group does not automatically receive new internal builds');
+            const members=await get('/v1/betaGroups/'+encodeURIComponent(internal[0].id)+'/betaTesters?limit=100&fields%5BbetaTesters%5D=email,state');
+            if(members.links?.next || members.data.length!==2) throw Error('Expected exactly two approved internal testers');
+            for(const row of members.data) {
+              const a=row.attributes;
+              if(!a?.email || !['ACCEPTED','INSTALLED'].includes(a.state)) throw Error('Both testers must have accepted access');
+              const digest=createHash('sha256').update(a.email.trim().toLowerCase()).digest('hex');
+              if(!expected.delete(digest)) throw Error('Existing internal testers did not match the approved accounts');
+            }
+            if(expected.size!==0) throw Error('Existing internal testers did not match the approved accounts');
+            console.log('Verified private internal audience: two approved testers with accepted access.');
           })().catch(e=>{console.error(e.message);process.exitCode=1;});
           JS
 
@@ -656,7 +669,7 @@ jobs:
             echo "::error::Production API identifier found in packaged web assets."
             exit 1
           fi
-      - name: Recheck the sole approved internal tester immediately before upload
+      - name: Recheck both approved internal testers immediately before upload
         if: inputs.upload == true
         env:
           ASC_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
@@ -684,18 +697,31 @@ jobs:
             return r.json();
           }
           (async()=>{
-            if(!/^[a-f0-9]{64}$/.test(process.env.QA_TESTER_SHA||'')) throw Error('Tester approval configuration missing');
+            const approved=(process.env.QA_TESTER_SHA||'').split(',').map(value=>value.trim().toLowerCase());
+            if(approved.some(value=>!/^[a-f0-9]{64}$/.test(value)) || approved.length>2 || new Set(approved).size!==approved.length)
+              throw Error('Tester approval configuration invalid');
+            // The previous single-tester format is recognized but cannot authorize a two-device upload.
+            if(approved.length!==2) throw Error('Two approved tester entries are required for upload');
+            const expected = new Set(approved);
             const app=await get('/v1/apps/6757282653?fields%5Bapps%5D=bundleId');
             if(app.data?.attributes?.bundleId!=='com.frankcontact89.prayerandfiremobile') throw Error('Existing app record mismatch');
             const groups=await get('/v1/apps/6757282653/betaGroups?limit=100');
             const internal=groups.data.filter(row=>row.attributes.isInternalGroup===true);
-            if(groups.links?.next || internal.length!==1 || internal[0].attributes.publicLinkEnabled!==false) throw Error('Expected one private internal group');
-            const members=await get('/v1/betaGroups/'+encodeURIComponent(internal[0].id)+'/betaTesters?limit=100');
-            if(members.links?.next || members.data.length!==1) throw Error('Expected exactly the approved initial tester');
-            const a=members.data[0].attributes;
-            const digest=createHash('sha256').update(String(a?.email||'').trim().toLowerCase()).digest('hex');
-            if(digest!==process.env.QA_TESTER_SHA) throw Error('Existing tester identity did not match the approved account');
-            console.log('Internal TestFlight audience verified: one approved tester and no public link.');
+            if(groups.links?.next || internal.length!==1 || internal[0].attributes.publicLinkEnabled!==false)
+              throw Error('Expected exactly one private internal group');
+            // Without this on the existing group, upload alone does not distribute the build.
+            if(internal[0].attributes.hasAccessToAllBuilds!==true)
+              throw Error('Existing group does not automatically receive new internal builds');
+            const members=await get('/v1/betaGroups/'+encodeURIComponent(internal[0].id)+'/betaTesters?limit=100&fields%5BbetaTesters%5D=email,state');
+            if(members.links?.next || members.data.length!==2) throw Error('Expected exactly two approved internal testers');
+            for(const row of members.data) {
+              const a=row.attributes;
+              if(!a?.email || !['ACCEPTED','INSTALLED'].includes(a.state)) throw Error('Both testers must have accepted access');
+              const digest=createHash('sha256').update(a.email.trim().toLowerCase()).digest('hex');
+              if(!expected.delete(digest)) throw Error('Existing internal testers did not match the approved accounts');
+            }
+            if(expected.size!==0) throw Error('Existing internal testers did not match the approved accounts');
+            console.log('Verified private internal audience: two approved testers with accepted access.');
           })().catch(e=>{console.error(e.message);process.exitCode=1;});
           JS
 
