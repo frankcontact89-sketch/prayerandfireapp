@@ -48,6 +48,46 @@ jobs:
           fi
           echo "Required signing secret names are configured. Certificate validity will be checked on macOS."
 
+      - name: Verify the sole approved internal tester before signing
+        env:
+          ASC_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
+          ASC_ISSUER: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          ASC_KEY_ID: NGM28WWYM2
+          QA_TESTER_SHA: ${{ secrets.PF_QA_TESTER_EXPECTED_SHA }}
+        run: |
+          node <<'JS'
+          const { sign, createHash } = require('node:crypto');
+          const raw = (process.env.ASC_KEY || '').trim();
+          const normalize = s => s.trim().replace(/^["']|["']$/g,'').replace(/\\n/g,'\n').replaceAll('\r','');
+          let key = normalize(raw);
+          if (!key.includes('BEGIN PRIVATE KEY')) key = normalize(Buffer.from(raw.replace(/\s+/g, ''),'base64').toString('utf8'));
+          const pem = key.match(/-----BEGIN PRIVATE KEY-----[\s\S]+?-----END PRIVATE KEY-----/)?.[0];
+          const b64 = obj => Buffer.from(JSON.stringify(obj)).toString('base64url');
+          if (!pem || !process.env.ASC_ISSUER) { console.error('Existing CI Apple credentials unavailable'); process.exit(1); }
+          async function get(path) {
+            const now = Math.floor(Date.now()/1000);
+            const header = b64({alg:'ES256',kid:process.env.ASC_KEY_ID,typ:'JWT'});
+            const payload = b64({iss:process.env.ASC_ISSUER,iat:now,exp:now+300,aud:'appstoreconnect-v1'});
+            const unsigned = header+'.'+payload;
+            const sig = sign('sha256',Buffer.from(unsigned),{key:pem,dsaEncoding:'ieee-p1363'}).toString('base64url');
+            const r=await fetch(new URL(path,'https://api.appstoreconnect.apple.com'),{method:'GET',redirect:'error',headers:{authorization:'Bearer '+unsigned+'.'+sig},signal:AbortSignal.timeout(15000)});
+            if (!r.ok) throw Error('App Store Connect HTTP '+r.status);
+            return r.json();
+          }
+          (async()=>{
+            if(!/^[a-f0-9]{64}$/.test(process.env.QA_TESTER_SHA||'')) throw Error('Tester approval configuration missing');
+            const groups=await get('/v1/apps/6757282653/betaGroups?limit=100');
+            const internal=groups.data.filter(row=>row.attributes.isInternalGroup===true);
+            if(groups.links?.next || internal.length!==1 || internal[0].attributes.publicLinkEnabled===true) throw Error('Expected one private internal group');
+            const members=await get('/v1/betaGroups/'+encodeURIComponent(internal[0].id)+'/betaTesters?limit=100');
+            if(members.links?.next || members.data.length!==1) throw Error('Expected exactly the approved initial tester');
+            const a=members.data[0].attributes;
+            const digest=createHash('sha256').update(String(a?.email||'').trim().toLowerCase()).digest('hex');
+            if(digest!==process.env.QA_TESTER_SHA) throw Error('Existing tester identity did not match the approved account');
+            console.log('Internal TestFlight audience verified: one approved tester and no public link.');
+          })().catch(e=>{console.error(e.message);process.exitCode=1;});
+          JS
+
   build-and-upload:
     needs: signing-preflight
     runs-on: macos-latest
