@@ -44,10 +44,10 @@ jobs:
           cat > "$wd/supabase/migrations/20261125205959_rehearsal_legacy_contract.sql" <<'SQL'
           create function public.is_community_global_admin(target_user uuid)
           returns boolean language sql stable security definer set search_path = ''
-          as $ select coalesce(target_user = auth.uid() and public.is_community_staff(target_user), false) $;
+          as $contract$ select coalesce(target_user = auth.uid() and public.is_community_staff(target_user), false) $contract$;
           create function public.has_community_access(target_user uuid)
           returns boolean language sql stable security definer set search_path = ''
-          as $ select coalesce(target_user = auth.uid() and public.is_community_approved(target_user), false) $;
+          as $contract$ select coalesce(target_user = auth.uid() and public.is_community_approved(target_user), false) $contract$;
           revoke all on function public.is_community_global_admin(uuid), public.has_community_access(uuid) from public, anon;
           grant execute on function public.is_community_global_admin(uuid), public.has_community_access(uuid) to authenticated;
           SQL
