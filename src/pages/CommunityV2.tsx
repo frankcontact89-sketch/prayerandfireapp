@@ -1,3 +1,4 @@
+import { CommunityDirectory } from "@/components/community/CommunityDirectory";
 import { createConversationMemory } from "@/components/community/conversationMemory";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -127,6 +128,7 @@ export default function CommunityV2(){
  const [prayerInvitees, setPrayerInvitees] = useState<string[]>([]);
  const [newConversation, setNewConversation] = useState(false);
  const [contactQuery, setContactQuery] = useState("");
+ const [directoryOpen,setDirectoryOpen] = useState(false);
  const [directPeer, setDirectPeer] = useState<{id:string;name:string}>();
  const [directThreads, setDirectThreads] = useState<DirectThread[]>([]);
  const [directListError, setDirectListError] = useState(false);
@@ -424,7 +426,7 @@ export default function CommunityV2(){
    if(event!=="SIGNED_OUT"&&!(uid&&uid!==inboxUid.current&&(inboxUid.current||event==="SIGNED_IN")))return;
    authEpoch+=1;inboxUid.current=null;inboxCache=null;groupMemory.current.clear();
    groupFetchSeq.current+=1;directFetchSeq.current+=1;messageLoadSeq.current+=1;
-   setMe(null);setGroups([]);setDirectThreads([]);setSelected(null);setDirectPeer(undefined);setMsgs([]);
+   setMe(null);setDirectoryOpen(false);setGroups([]);setDirectThreads([]);setSelected(null);setDirectPeer(undefined);setMsgs([]);
    setBlocks([]);setStaffRole(null);setCanCreate(false);setNewConversation(false);setContactQuery("");
    setAccess(uid?"loading":"none");
    clearTimeout(authRestart);
@@ -1382,7 +1384,7 @@ export default function CommunityV2(){
   {confirmDel&&<div className="fixed inset-0 z-50 bg-black/80 grid place-items-center px-8" onClick={()=>setConfirmDel(null)}><div onClick={e=>e.stopPropagation()} className="w-full max-w-sm rounded-3xl bg-zinc-950 border border-white/10 p-6"><b className="text-lg">{t.deleteMsg}</b><div className="mt-6 flex gap-3"><button onClick={()=>setConfirmDel(null)} className="flex-1 h-12 rounded-2xl bg-zinc-900">{t.cancel}</button><button onClick={()=>deleteMsg(confirmDel)} className="flex-1 h-12 rounded-2xl bg-red-500 text-black font-black">{t.delete}</button></div></div></div>}
  </div>;
 
- return <div className="fixed inset-0 bg-background text-foreground overflow-hidden" style={{paddingTop:"env(safe-area-inset-top)",paddingBottom:"env(safe-area-inset-bottom)"}}><div className="max-w-xl mx-auto h-full bg-background flex flex-col"><header className="shrink-0 px-4 pt-3 pb-3 border-b border-border"><div className="flex items-center justify-between gap-3"><div className="flex items-center gap-3 min-w-0"><button onClick={goBack} aria-label={t.back} className="w-10 h-10 rounded-full bg-secondary grid place-items-center shrink-0"><ArrowLeft className="w-5 h-5"/></button><span role="img" aria-label="Prayer & Fire" className="w-11 h-11 shrink-0 rounded-full border border-[#E5BB70]/60 bg-[#5C061F] grid place-items-center"><img src={brandLogo} alt="" className="h-full w-full rounded-full object-cover" /></span><div className="flex-1 min-w-0"><div className="text-[10px] tracking-[.2em] text-[#E5BB70] font-bold">PRAYER &amp; FIRE</div><h1 className="truncate text-lg font-bold leading-tight">{t.title}</h1>{me&&<div className="text-xs text-muted-foreground truncate">{me.name}</div>}</div></div><div className="flex items-center gap-1 shrink-0"><button type="button"
+ return <div className="fixed inset-0 bg-background text-foreground overflow-hidden" style={{paddingTop:"env(safe-area-inset-top)",paddingBottom:"env(safe-area-inset-bottom)"}}><div className="max-w-xl mx-auto h-full bg-background flex flex-col"><header className="shrink-0 px-4 pt-3 pb-3 border-b border-border"><div className="flex items-center justify-between gap-3"><div className="flex items-center gap-3 min-w-0"><button onClick={goBack} aria-label={t.back} className="w-10 h-10 rounded-full bg-secondary grid place-items-center shrink-0"><ArrowLeft className="w-5 h-5"/></button><button type="button" disabled={!me?.id} onClick={()=>setDirectoryOpen(true)} aria-label={L("Community information","Información de Community","Informações da Comunidade")} className="flex min-w-0 items-center gap-3 text-left"><span aria-hidden="true" className="w-11 h-11 shrink-0 rounded-full border border-[#E5BB70]/60 bg-[#5C061F] grid place-items-center"><img src={brandLogo} alt="" className="h-full w-full rounded-full object-cover" /></span><div className="flex-1 min-w-0"><div className="text-[10px] tracking-[.2em] text-[#E5BB70] font-bold">PRAYER &amp; FIRE</div><h1 className="truncate text-lg font-bold leading-tight">{t.title}</h1>{me&&<div className="text-xs text-muted-foreground truncate">{me.name}</div>}</div></button></div><div className="flex items-center gap-1 shrink-0"><button type="button"
    aria-label={generalPrayerLive ? `${GENERAL_PRAYER_ROOM_NAME} · ${generalPrayerNotice}` : GENERAL_PRAYER_ROOM_NAME}
    onClick={() => { setGeneralInviteMode("none"); setGeneralInviteGroups([]); setGeneralCallPrompt(true); }}
    className={`grid size-9 shrink-0 place-items-center rounded-full bg-secondary ${generalPrayerLive ? "text-emerald-600 dark:text-emerald-400 motion-safe:animate-pulse" : "text-[#D5AD6C]"}`}>
@@ -1474,6 +1476,7 @@ export default function CommunityV2(){
    {contacts.map(contact=><button key={contact.id} type="button" onClick={()=>{setDirectPeer({id:contact.id,name:contact.username||t.member});setNewConversation(false);}} className="flex min-h-14 w-full items-center gap-3 border-b border-border text-left"><span className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-full bg-secondary">{contact.avatar_url?<img src={contact.avatar_url} alt="" className="size-full object-cover"/>:(contact.username||t.member).slice(0,1).toUpperCase()}</span><span className="truncate">{contact.username||t.member}</span></button>)}
   </div>
  </section>}
+ {directoryOpen&&me?.id&&<CommunityDirectory key={me.id} lang={lang} onClose={()=>setDirectoryOpen(false)} onMessage={member=>{setDirectoryOpen(false);setDirectPeer({id:member.id,name:member.name});}}/>}
  {directPeer&&me?.id&&<DirectMessages key={directPeer.id} inline otherId={directPeer.id} name={directPeer.name} userId={me.id} language={lang} onClose={()=>{setDirectPeer(undefined);void refreshDirectThreads();}}/>}
  {safety && <SafetyRulesModal lang={lang} onClose={() => setSafety(false)} />}
 <Dialog open={discoverOpen} onOpenChange={setDiscoverOpen}>
