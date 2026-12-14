@@ -8,6 +8,11 @@ on:
         type: boolean
         required: true
         default: false
+      install_first:
+        description: Internal-only installation before private lab access is enabled; do not use for external builds
+        type: boolean
+        required: false
+        default: false
       upload:
         description: Upload a signed IPA only after checks (otherwise compile the isolated fixture only)
         type: boolean
@@ -32,7 +37,7 @@ jobs:
   # Validate required signing inputs on a Linux runner before allocating macOS.
   # This prevents expensive builds from failing late due to missing GitHub secrets.
   signing-preflight:
-    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/test/ios-audio-readiness-2027' && (inputs.upload == false || inputs.staging_ready == true) }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/test/ios-audio-readiness-2027' && (inputs.upload == false || inputs.staging_ready == true || (inputs.install_first == true && inputs.distribution == 'internal')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -289,6 +294,7 @@ jobs:
       - name: Build Vite web application for isolated staging
         env:
           VITE_PF_ISOLATED_STAGE: "1"
+          PF_INSTALL_FIRST: ${{ inputs.install_first }}
           VITE_SUPABASE_URL: ${{ inputs.upload && vars.PF_STAGING_SUPABASE_URL || 'https://pf-compile-only.invalid' }}
           VITE_SUPABASE_PUBLISHABLE_KEY: ${{ inputs.upload && secrets.PF_STAGING_SUPABASE_PUBLISHABLE_KEY || 'sb_publishable_compile_only_fixture' }}
         run: |
@@ -300,6 +306,7 @@ jobs:
           let parsed;
           try { parsed = new URL(url); } catch { fail(); }
           if (url !== parsed.origin || parsed.protocol !== 'https:' || parsed.hostname.endsWith('.localhost') || parsed.hostname === 'localhost' || parsed.hostname.includes('xikmhnulxksadgvzajdk')) fail();
+          if (process.env.PF_INSTALL_FIRST === 'true' && (!/^[a-z0-9][a-z0-9-]*\.[a-z0-9][a-z0-9-]*\.ts\.net$/.test(parsed.hostname) || parsed.port)) fail();
           if (!key?.startsWith('sb_publishable_')) {
             let role;
             try { role = JSON.parse(Buffer.from(key.split('.')[1], 'base64url')).role; } catch { fail(); }
