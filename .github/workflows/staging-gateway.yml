@@ -83,3 +83,20 @@ jobs:
         run: |
           bash -n ops/staging/prepare-compose.sh
           bash ops/staging/prepare-compose.sh "$RUNNER_TEMP/pf-prepare" "https://fixture-qa.tail00000.ts.net"
+      - name: Measure pinned eight-service image footprint
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/pf-prepare/backend"
+          for p in /var/lib/docker /var/lib/containerd; do
+            if [ -d "$p" ]; then df -Pm "$p" | tail -1 | sed "s#^#$p before: #"; fi
+          done
+          docker compose --project-name pf-staging pull db api-gw auth rest realtime storage imgproxy functions >"$RUNNER_TEMP/pf-images.log" 2>&1 || {
+            grep -Ei 'error|denied|no space|not found' "$RUNNER_TEMP/pf-images.log" | tail -8
+            exit 1
+          }
+          docker system df
+          for p in /var/lib/docker /var/lib/containerd; do
+            if [ -d "$p" ]; then df -Pm "$p" | tail -1 | sed "s#^#$p after: #"; fi
+          done
+          test -z "$(docker compose --project-name pf-staging ps -q)"
