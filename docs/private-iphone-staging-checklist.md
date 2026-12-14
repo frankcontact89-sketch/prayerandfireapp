@@ -1,0 +1,20 @@
+# Private network and device checklist for Prayer & Fire QA
+
+Scope: the existing temporary `qa/staging-codespaces` Codespace, the separate internal TestFlight build, and only the two designated iPhones. No production database, real data, public port forwarding or paid services. The public app does not need a VPN and receives no Tailscale dependency, credentials, entitlement or SDK.
+
+## Before starting a service
+
+- Verify the Codespaces paid usage block remains $0 and there is sufficient included allowance. Use only the existing 4-core Codespace. Stop compute outside active testing; keep the workspace until the owner completes the tests.
+- The persistently mounted Docker filesystem failed our conservative 20 GiB free-space check. The separate temporary filesystem has more room, but Docker use there must be verified independently. Keep durable staging config outside temporary storage; never copy personal or production data, authentication tokens or production keys. No schema migration is applied outside the unlinked rehearsal or isolated staging database.
+- Use existing official Tailscale packages in the Codespace. Review the build and prefer explicit interactive node enrollment rather than automatic use of an inherited auth key. Do not authorize access to any unrelated personal network. Use a neutral machine name for HTTPS certificate issuance.
+- Approve HTTPS only for the QA tailnet. Allow only the two designated device identities (or their verified individual owner identities) to reach the QA machine at TCP/443. Do not run Funnel, advertise routes or offer an exit node. Do not use GitHub forwarding. Ensure no default network-wide grant overrides the restriction; if this is a pre-existing tailnet, do not change unrelated access rules.
+- Bind all database and management interfaces to internal Docker networking or loopback. Put a loopback reverse proxy before the backend. Expose only the routes the test app uses: scoped password sign-in and refresh, authenticated data and realtime, and the intended push function. Explicitly deny auth administration, infrastructure endpoints, and any unneeded storage/function routes; exercise advanced features only after authorizing their exact routes. Never ship an admin or service-role key in an IPA. Use freshly generated staging credentials, server-only enrollment of two synthetic accounts, and disabled public sign-up.
+- Verify from a permitted device that private HTTPS and WebSockets work. Verify from an unenrolled network that the host is unreachable, and from an enrolled device that administrative routes are blocked. Do not approve the signed build on the basis of a successful local build alone.
+
+## What to verify in the signed internal build
+
+1. Confirm both devices use the same isolated URL, with VPN on and Exit Node set to None. Compare initial and warm Community loads and private/group delivery in both directions. Confirm that this is not production.
+2. Call in both directions on Wi-Fi, then on separate networks. Verify remote audio, mute (no transmitted audio), speaker/earpiece/Bluetooth, minimize and reopen, participant/hand controls, reconnect and microphone release. Tailscale access to signaling does not prove the WebRTC media path works. If a relay is required, use only an isolated approved relay; report failures rather than using a paid or production relay.
+3. Verify the signed build has the correct bundle and TestFlight APNs production entitlement. That entitlement is Apple's transport setting and does not authorize a production app backend. Use separately scoped test push credentials stored server-side and only the two test-device registrations. Leave normal internet routing on both iPhones so Apple push can use its normal path. Verify delivery at the locked screen for a new DM, mention, and group announcement; tap navigates correctly, and disabling this iPhone does not silence the other. Record pass/fail without raw tokens, personal accounts or message contents.
+
+When tests finish, save sanitized results, stop the service, remove only the test enrollment and test credentials, and delete the temporary Codespace as authorized.
