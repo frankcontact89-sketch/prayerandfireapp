@@ -11,7 +11,7 @@ declare
   inserted_rows integer;
 begin
   if uid is null then return jsonb_build_object('status','unauthenticated'); end if;
-  if not public.is_community_approved(uid) then return jsonb_build_object('status','not_approved'); end if;
+  if not coalesce(public.has_community_access(uid), false) then return jsonb_build_object('status','not_approved'); end if;
   if _token is null or _token !~ '^[0-9a-f]{40}$' then return jsonb_build_object('status','invalid'); end if;
 
   select * into entry from public.community_group_invite_links l

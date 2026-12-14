@@ -59,7 +59,7 @@ test("invite requires signed-in consent, rejects expired/revoked links and count
  const db=new PGlite();
  try{
   await db.exec("create role anon;create role authenticated;create schema auth;grant usage on schema auth to authenticated;");
-  await db.exec("create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('pf.uid',true),'')::uuid$$;create function public.is_community_approved(uuid) returns boolean language sql as $$select $1 is not null$$;");
+  await db.exec("create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('pf.uid',true),'')::uuid$$;create function public.has_community_access(uuid) returns boolean language sql as $$select $1 is not null and $1=auth.uid()$$;");
   await db.exec("create table community_groups(id uuid primary key,name text);create table community_group_members(group_id uuid,user_id uuid,role text,primary key(group_id,user_id));create table community_group_invite_links(id uuid primary key default gen_random_uuid(),group_id uuid,token text unique,revoked boolean default false,expires_at timestamptz,max_uses int,uses int not null default 0,updated_at timestamptz);");
   await db.exec(await migration("20261214033000_group_invite_atomic.sql"));
   const token="a".repeat(40),expired="b".repeat(40),revoked="c".repeat(40);

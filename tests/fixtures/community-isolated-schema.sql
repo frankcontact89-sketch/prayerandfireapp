@@ -28,7 +28,7 @@ grant execute on function public.fixture_group_member(uuid) to authenticated;
 create policy "fixture membership visibility" on public.community_group_members for select to authenticated using (public.fixture_group_member(group_id));
 create policy "fixture group messages visibility" on public.community_messages for select to authenticated using (public.fixture_group_member(group_id));
 create policy "fixture own receipts" on public.community_message_reads for select to authenticated using (user_id=auth.uid());
-create function public.is_community_approved(uid uuid) returns boolean language sql stable security definer set search_path='' as $$
-  select uid is not null and exists(select from public.profiles p where p.id=uid);
+create function public.has_community_access(uid uuid) returns boolean language sql stable security definer set search_path='' as $$
+  select uid is not null and uid=(select auth.uid());
 $$;
-revoke all on function public.is_community_approved(uuid) from public,anon,authenticated;
+revoke all on function public.has_community_access(uuid) from public,anon,authenticated;
