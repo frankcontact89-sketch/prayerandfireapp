@@ -31,6 +31,9 @@ jobs:
           for migration in 20261125191000_community_direct_messages 20261214032000_direct_push_claim 20261214032500_community_inbox_summaries 20261214033000_group_invite_atomic; do
             cp "supabase/migrations/$migration.sql" "$dir/supabase/migrations/"
           done
+          # The production DM table already has read_at; the isolated fixture
+          # applies only that slice of the older mixed Community migration.
+          printf 'alter table public.community_direct_messages add column read_at timestamptz;\n' >"$dir/supabase/migrations/20261125210000_fixture_dm_read.sql"
           printf 'SUPABASE_TEST_WORKDIR=%s\n' "$dir" >> "$GITHUB_ENV"
           if ! env -u SUPABASE_ACCESS_TOKEN -u SUPABASE_DB_PASSWORD supabase --workdir "$dir" start -x studio,imgproxy >"$RUNNER_TEMP/stack-start.log" 2>&1; then
             python -c 'import re,sys; txt=open(sys.argv[1]).read(); print("Start/migration failed; last migration:",next(iter(re.findall(r"(?i)applying migration ([a-z0-9_.-]+)",txt)[-1:]),"unknown"),"SQLSTATE:",next(iter(re.findall(r"SQLSTATE ([0-9A-Z]{5})",txt)[-1:]),"unknown"))' "$RUNNER_TEMP/stack-start.log"
