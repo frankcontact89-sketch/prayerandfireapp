@@ -39,6 +39,18 @@ jobs:
             esac
             cp "$src" "$wd/supabase/migrations/"
           done
+          # Reconstruct missing interfaces from the legacy permission predicates,
+          # for this rehearsal only. Never grant privileged roles or seed users.
+          cat > "$wd/supabase/migrations/20261125205959_rehearsal_legacy_contract.sql" <<'SQL'
+          create function public.is_community_global_admin(target_user uuid)
+          returns boolean language sql stable security definer set search_path = ''
+          as $ select coalesce(target_user = auth.uid() and public.is_community_staff(target_user), false) $;
+          create function public.has_community_access(target_user uuid)
+          returns boolean language sql stable security definer set search_path = ''
+          as $ select coalesce(target_user = auth.uid() and public.is_community_approved(target_user), false) $;
+          revoke all on function public.is_community_global_admin(uuid), public.has_community_access(uuid) from public, anon;
+          grant execute on function public.is_community_global_admin(uuid), public.has_community_access(uuid) to authenticated;
+          SQL
           if ! supabase --workdir "$wd" start -x studio,imgproxy >"$wd/start.log" 2>&1; then
             python -c 'import re,sys; t=open(sys.argv[1]).read(); print("Failed at:",next(iter(re.findall(r"(?i)applying migration ([a-z0-9_.-]+)",t)[-1:]),"startup")); print("SQLSTATE:",next(iter(re.findall(r"SQLSTATE ([0-9A-Z]{5})",t)[-1:]),"unknown"))' "$wd/start.log"
             exit 1
