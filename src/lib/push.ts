@@ -48,6 +48,7 @@ const core = async () => (await import("@capacitor/core")).Capacitor;
 const plugin = async () => (await import("@capacitor/push-notifications")).PushNotifications;
 
 export async function pushSupported(): Promise<boolean> {
+  if (import.meta.env.VITE_PF_ISOLATED_STAGE === "1") return false;
   try {
     const Capacitor = await core();
     return Capacitor.isNativePlatform() && Capacitor.isPluginAvailable("PushNotifications");
@@ -254,6 +255,7 @@ export async function enablePush(timeoutMs = 10000): Promise<PushStatus> {
 }
 
 export async function disablePush() {
+  if (import.meta.env.VITE_PF_ISOLATED_STAGE === "1") return;
   if (pendingOperation) await pendingOperation.catch(() => {});
   const uid = await authenticatedUserId();
   const token = localStorage.getItem(installTokenKey(uid));

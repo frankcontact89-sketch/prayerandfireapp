@@ -105,7 +105,7 @@ function DirectMessagesView({ otherId, userId, name, language, onClose, inline =
         if (data?.id) {
           // Render only after the server accepted the insert; don't wait for a second GET.
           setMessages(current => current.some(row => row.id === data.id) ? current : [...current, data].slice(-50));
-          void supabase.functions.invoke("community-push", {
+          if (import.meta.env.VITE_PF_ISOLATED_STAGE !== "1") void supabase.functions.invoke("community-push", {
             body: { kind: "direct_message", message_id: data.id },
           }).catch(() => {});
         }

@@ -655,7 +655,7 @@ export default function CommunityV2(){
  };
 
  // Server-side push dispatch. Credentials stay on the server; failures never block chat.
- const dispatchPush=async(payload:any)=>{try{await supabase.functions.invoke("community-push",{body:payload})}catch{/* push is best-effort */}};
+ const dispatchPush=async(payload:any)=>{if(import.meta.env.VITE_PF_ISOLATED_STAGE === "1")return;try{await supabase.functions.invoke("community-push",{body:payload})}catch{/* push is best-effort */}};
 
  const send=async()=>{
   if(sendingRef.current||!draft.trim()||!selected||!me)return;

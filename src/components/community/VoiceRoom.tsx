@@ -1,3 +1,4 @@
+import { attachPrayerCapture, prayerCaptureFailure } from "./prayerCaptureSender";
 import { createPrayerPeerRecovery } from "./prayerPeerRecovery";
 import { audioTransportStats, iceExpiryMs, localAudioDescription, usableTurnServers, type PrayerIceCredentials } from "./prayerAudioTransport";
 import { GENERAL_PRAYER_ROOM_ID } from "./generalPrayerRoom";
@@ -93,6 +94,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
   const generation = useRef(0);
   const [audioBlocked, setAudioBlocked] = useState(false);
   const [micControlError, setMicControlError] = useState(false);
+  const [micCaptureFailure, setMicCaptureFailure] = useState<ReturnType<typeof prayerCaptureFailure>>(null);
   const [peerStates, setPeerStates] = useState<Record<string, "connecting" | "ready" | "failed">>({});
   const handRef = useRef(false);
   const reconnectAttempts = useRef(0);
@@ -229,6 +231,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
   }, []);
 
   const getIceServers = useCallback(async () => {
+    if (import.meta.env.VITE_PF_ISOLATED_STAGE === "1") return []; // Same-LAN test only: never request TURN from the push function.
     const version = generation.current;
     const cached = iceCredentials.current;
     if (cached?.generation === version && cached.expiresAt > Date.now() + 60_000) return cached.servers;
@@ -276,10 +279,9 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
     }
   }, [userId]);
 
-  const attachCaptureToPeer = useCallback(async (pc: RTCPeerConnection) => {
+  const attachCaptureToPeer = useCallback(async (pc: RTCPeerConnection, preparingAnswer = false) => {
     const track = stream.current?.getAudioTracks().find(track => track.readyState === "live") ?? null;
-    const tx = pc.getTransceivers().find(tx => tx.receiver.track.kind === "audio" && tx.direction !== "inactive" && tx.direction !== "stopped");
-    if (tx && tx.sender.track !== track) await tx.sender.replaceTrack(track);
+    await attachPrayerCapture(pc, track, preparingAnswer);
   }, []);
 
   const refreshModeration = useCallback(async (cancelled: () => boolean = () => false) => {
@@ -602,7 +604,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
               for (const transceiver of pc.getTransceivers()) {
                 transceiver.direction = transceiver.receiver.track.kind === "audio" ? "sendrecv" : "inactive";
               }
-              await attachCaptureToPeer(pc);
+              await attachCaptureToPeer(pc, true);
               const answer = await localAudioDescription(pc, await pc.createAnswer());
               if (cancelled || generation.current !== thisGeneration || peers.current.get(msg.from) !== pc) return;
               await send({ from: userId, to: msg.from, kind: "answer", data: answer });
@@ -672,12 +674,12 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
           setParticipants([{ id: userId, name: userName }, ...people]);
           if (state[userId]?.length && !announced.current) {
             announced.current = true;
-            if (notifyOnStart && groupId === GENERAL_PRAYER_ROOM_ID && inviteGroupIds !== undefined) {
+            if (import.meta.env.VITE_PF_ISOLATED_STAGE !== "1" && notifyOnStart && groupId === GENERAL_PRAYER_ROOM_ID && inviteGroupIds !== undefined) {
               void supabase.functions.invoke("community-push", {
                 body: { kind: "call_audience", group_ids: inviteGroupIds },
               }).catch(() => {});
             }
-            if (notifyOnStart && groupId !== GENERAL_PRAYER_ROOM_ID && (inviteUserIds?.length || !people.length)) {
+            if (import.meta.env.VITE_PF_ISOLATED_STAGE !== "1" && notifyOnStart && groupId !== GENERAL_PRAYER_ROOM_ID && (inviteUserIds?.length || !people.length)) {
               void supabase.functions.invoke("community-push", {
                 body: inviteUserIds?.length
                   ? { kind: "call_selected", group_id: groupId, user_ids: inviteUserIds }
@@ -811,6 +813,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
   const systemCall = useRef<string>();
 
   const applyMute = useCallback(async (next: boolean) => {
+    setMicCaptureFailure(null);
     if (next) {
       stopCapture();
       mutedRef.current = true;
@@ -859,8 +862,11 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
       setMicControlError(false);
       void publishPresence();
       return true;
-    } catch {
-      if (current()) stopCapture();
+    } catch (error) {
+      if (current()) {
+        stopCapture();
+        setMicCaptureFailure(prayerCaptureFailure(error));
+      }
       return false;
     }
   }, [analyseAudio, attachCaptureToPeer, publishPresence, stopCapture, userId]);
@@ -1075,7 +1081,11 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
           onClick={() => { void audioContext.current?.resume().catch(() => {}); void resumeRemoteAudio(); }}>
           {t("Enable audio", "Activar audio", "Ativar áudio")}
         </button>}
-        {micControlError && <p role="alert" className="mt-2 text-center text-sm text-destructive">{muted
+        {micControlError && <p role="alert" className="mt-2 text-center text-sm text-destructive">{muted && micCaptureFailure === "permission"
+          ? t("Allow microphone access in iPhone Settings, then try again.", "Permite el acceso al micrófono en Ajustes del iPhone y vuelve a intentarlo.", "Permita o acesso ao microfone nos Ajustes do iPhone e tente novamente.")
+          : muted && micCaptureFailure === "transport"
+          ? t("The microphone is off because the room audio connection is not ready.", "El micrófono sigue apagado porque la conexión de audio de la sala no está lista.", "O microfone continua desligado porque a conexão de áudio da sala ainda não está pronta.")
+          : muted
           ? t("Microphone is off. Tap the microphone to retry.", "El micrófono está apagado. Tócalo para reintentar.", "O microfone está desligado. Toque para tentar novamente.")
           : t("Could not update the iPhone call controls.", "No se pudieron actualizar los controles de llamada del iPhone.", "Não foi possível atualizar os controles de chamada do iPhone.")}</p>}
         {(failed || peerFailed) && <button type="button" className="mt-2 rounded-lg bg-secondary p-2 text-sm text-foreground" onClick={() => setAttempt(n => n + 1)}>{labels.retry}</button>}
