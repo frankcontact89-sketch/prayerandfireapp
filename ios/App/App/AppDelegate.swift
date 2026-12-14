@@ -71,6 +71,7 @@ class PrayerAudioRoutePlugin: CAPPlugin, CAPBridgedPlugin, CXProviderDelegate, C
 
     private let audio = AVAudioSession.sharedInstance()
     private var selectedRoute = "automatic"
+    private var voiceAudioPrepared = false
 
     private let callController = CXCallController()
     private var systemCallID: UUID?
@@ -135,8 +136,10 @@ class PrayerAudioRoutePlugin: CAPPlugin, CAPBridgedPlugin, CXProviderDelegate, C
                 self.pendingMute = nil
                 if call.getBool("applied") == true { action.fulfill() }
                 else { action.fail() }
+                call.resolve(["accepted": true])
+            } else {
+                call.resolve(["accepted": false])
             }
-            call.resolve()
         }
     }
 
@@ -181,7 +184,14 @@ class PrayerAudioRoutePlugin: CAPPlugin, CAPBridgedPlugin, CXProviderDelegate, C
     }
 
     func provider(_ provider: CXProvider, timedOutPerforming action: CXAction) {
-        if pendingMute?.uuid == action.uuid { pendingMute = nil }
+        if let mute = pendingMute, mute.uuid == action.uuid {
+            pendingMute = nil
+            notifyListeners("systemMuteTimedOut", data: ["id": mute.callUUID.uuidString])
+        }
+    }
+
+    func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) {
+        if systemCallID == nil { voiceAudioPrepared = false }
     }
 
     @objc func presentContact(_ call: CAPPluginCall) {
@@ -228,6 +238,7 @@ class PrayerAudioRoutePlugin: CAPPlugin, CAPBridgedPlugin, CXProviderDelegate, C
             try audio.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetooth])
         }
         try audio.setActive(true)
+        voiceAudioPrepared = true
     }
 
     @objc func openNotificationSettings(_ call: CAPPluginCall) {
@@ -332,6 +343,11 @@ class PrayerAudioRoutePlugin: CAPPlugin, CAPBridgedPlugin, CXProviderDelegate, C
             try? audio.setPreferredInput(nil)
         }
         selectedRoute = "automatic"
+        if systemCallID == nil && voiceAudioPrepared {
+            if (try? audio.setActive(false, options: [.notifyOthersOnDeactivation])) != nil {
+                voiceAudioPrepared = false
+            }
+        }
         call.resolve()
     }
 }

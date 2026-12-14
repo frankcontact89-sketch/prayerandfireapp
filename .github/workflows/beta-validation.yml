@@ -47,6 +47,8 @@ jobs:
       # Temporary compatibility check while package-lock.json is reconciled.
       - name: Install dependencies from package.json
         run: npm install --no-save --package-lock=false
+      - name: Verify memory isolation and call recovery
+        run: node --experimental-strip-types --test tests/conversation-memory.test.mjs tests/prayer-peer-recovery.test.mjs
       - name: Compile production web bundle
         run: npm run build
       - name: Verify official logo is bundled for the home screen

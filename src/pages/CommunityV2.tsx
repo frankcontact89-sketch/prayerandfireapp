@@ -1,6 +1,7 @@
+import { createConversationMemory } from "@/components/community/conversationMemory";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import React,{useCallback,useEffect,useMemo,useRef,useState}from"react";
+import React,{useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState}from"react";
 import{ArrowLeft,Ban,Bell,BellOff,Camera,Check,CheckCheck,Clock,Copy,FileText,Flag,Flame,ChevronRight,CornerUpLeft,Info,Link2,LogOut,Mic,MoreHorizontal,Paperclip,Phone,Pin,PinOff,Plus,Search,Send,Settings,ShieldCheck,Star,Trash2,UserPlus,Users,X}from"lucide-react";
 import{supabase}from"@/integrations/supabase/client";
 import { useBrandLogo } from "@/hooks/useBrandLogo";
@@ -176,6 +177,7 @@ export default function CommunityV2(){
   setReactionPlacement({toolbarBelow,actionsAbove});
  };
  const visibleMessageIds=useRef<string[]>([]);
+ const groupMemory=useRef(createConversationMemory<Msg>());
  const[swipeVisual,setSwipeVisual]=useState<{id:string;offset:number}|null>(null);
  const msgRefs=useRef<Record<string,HTMLDivElement|null>>({});
  const typingChannel=useRef<any>(null),lastTypingSent=useRef(0);
@@ -230,6 +232,7 @@ export default function CommunityV2(){
   if(!current())return;
   if(me1){setListError(true);setListLoading(false);return}
   const ids=(m||[]).map((x:any)=>x.group_id);
+  setSelected(open=>open&&!ids.includes(open.id)?null:open);
   if(!ids.length){setGroups([]);setListLoading(false);return}
   const{data:g,error:ge}=await db.from("community_groups").select("id,name,description,avatar_url,updated_at,created_by").in("id",ids).order("updated_at",{ascending:false});
   if(!current())return;
@@ -333,12 +336,16 @@ export default function CommunityV2(){
  },[loadSenders]);
  const messageLoadSeq=useRef(0);
  const loadMsgs=useCallback(async(id:string,uid?:string)=>{
+  if(!uid||inboxUid.current!==uid)return;
   const request=++messageLoadSeq.current;
+  const epoch=groupMemory.current.epoch();
   const{data,error}=await db.from("community_messages").select("id,sender_id,body,media_url,media_type,created_at,deleted_at,starred,reply_to,pinned_at").eq("group_id",id).order("created_at");
-  if(request!==messageLoadSeq.current)return;
+  if(request!==messageLoadSeq.current||inboxUid.current!==uid||epoch!==groupMemory.current.epoch())return;
+  if(error?.code==="42501"){groupMemory.current.clear();setMsgs([]);return;}
   if(error){toast(L("Could not load messages. Please try again.","No se pudieron cargar los mensajes. Inténtalo de nuevo.","Não foi possível carregar as mensagens. Tente novamente."));return;}
   // Render message bubbles as soon as the database responds. Media URLs hydrate in the background.
   const rows=(data||[]).map((x:any)=>({...x,mine:x.sender_id===(uid||me?.id),url:undefined}));
+  groupMemory.current.write(uid,id,rows.slice(-100),epoch);
   setMsgs(rows);
   const mediaRows=rows.filter((r:any)=>r.media_url&&!r.deleted_at);
   if(mediaRows.length){
@@ -415,7 +422,7 @@ export default function CommunityV2(){
   const {data:{subscription}}=supabase.auth.onAuthStateChange((event,session)=>{
    const uid=session?.user.id;
    if(event!=="SIGNED_OUT"&&!(uid&&uid!==inboxUid.current&&(inboxUid.current||event==="SIGNED_IN")))return;
-   authEpoch+=1;inboxUid.current=null;inboxCache=null;
+   authEpoch+=1;inboxUid.current=null;inboxCache=null;groupMemory.current.clear();
    groupFetchSeq.current+=1;directFetchSeq.current+=1;messageLoadSeq.current+=1;
    setMe(null);setGroups([]);setDirectThreads([]);setSelected(null);setDirectPeer(undefined);setMsgs([]);
    setBlocks([]);setStaffRole(null);setCanCreate(false);setNewConversation(false);setContactQuery("");
@@ -436,18 +443,38 @@ export default function CommunityV2(){
 
  useEffect(()=>{visibleMessageIds.current=msgs.map(m=>m.id)},[msgs]);
 
+ useLayoutEffect(()=>{
+  messageLoadSeq.current+=1;
+  reactionRequestSeq.current+=1;
+  const seed=selected&&me&&inboxUid.current===me.id?groupMemory.current.read(me.id,selected.id):undefined;
+  setMsgs(seed??[]);setReactions({});setStarredIds(new Set());setReadCounts({});setDeliveredCounts({});
+  if(seed?.length)requestAnimationFrame(()=>end.current?.scrollIntoView({behavior:"instant"}));
+ },[selected?.id,me?.id]);
+
  useEffect(()=>{if(!selected||!me)return;
-  // Do not display messages, reactions or receipts from the previous group while this one loads.
-  setMsgs([]);setReactions({});setStarredIds(new Set());setReadCounts({});setDeliveredCounts({});
-  loadMsgs(selected.id,me.id);
-  const c=supabase.channel(`chat:${selected.id}`).on("postgres_changes",{event:"*",schema:"public",table:"community_messages",filter:`group_id=eq.${selected.id}`},()=>loadMsgs(selected.id,me.id)).subscribe();
-  const rc=supabase.channel(`rx:${selected.id}`).on("postgres_changes",{event:"*",schema:"public",table:"community_reactions"},()=>{const ids=visibleMessageIds.current;if(ids.length)void loadReactions(ids)}).subscribe();
+  const groupId=selected.id, uid=me.id;
+  let timer:ReturnType<typeof setTimeout>|undefined;
+  let active=true;
+  const refresh=()=>{
+   if(!active||timer!==undefined)return;
+   timer=setTimeout(()=>{timer=undefined;void loadMsgs(groupId,uid)},32);
+  };
+  void loadMsgs(groupId,uid);
+  const c=supabase.channel(`chat:${uid}:${groupId}`).on("postgres_changes",{event:"*",schema:"public",table:"community_messages",filter:`group_id=eq.${groupId}`},refresh)
+   .subscribe(status=>{if(status==="SUBSCRIBED")refresh()});
+  const rc=supabase.channel(`rx:${uid}:${groupId}`).on("postgres_changes",{event:"*",schema:"public",table:"community_reactions"},(payload:any)=>{
+   const ids=visibleMessageIds.current;
+   const target=payload.new?.message_id??payload.old?.message_id;
+   if(ids.length&&(!target||ids.includes(target)))void loadReactions(ids);
+  }).subscribe();
+  const onReturn=()=>{if(!document.hidden)refresh()};
+  document.addEventListener("visibilitychange",onReturn);
+  window.addEventListener("online",onReturn);
   return()=>{
-   // Invalidate pending fetches before another chat can render their results.
-   messageLoadSeq.current+=1;
-   reactionRequestSeq.current+=1;
-   visibleMessageIds.current=[];
-   supabase.removeChannel(c);supabase.removeChannel(rc);
+   active=false;clearTimeout(timer);
+   document.removeEventListener("visibilitychange",onReturn);window.removeEventListener("online",onReturn);
+   messageLoadSeq.current+=1;reactionRequestSeq.current+=1;visibleMessageIds.current=[];
+   void supabase.removeChannel(c);void supabase.removeChannel(rc);
   };
  },[selected?.id,me?.id,loadMsgs,loadReactions]);
 
@@ -497,7 +524,7 @@ export default function CommunityV2(){
 
  useEffect(()=>{if(!me||access!=="approved")return;
   const c=supabase.channel(`list:${me.id}`)
-   .on("postgres_changes",{event:"*",schema:"public",table:"community_group_members",filter:`user_id=eq.${me.id}`},()=>loadGroups(me.id))
+   .on("postgres_changes",{event:"*",schema:"public",table:"community_group_members",filter:`user_id=eq.${me.id}`},payload=>{if(payload.eventType==="DELETE")groupMemory.current.clear();void loadGroups(me.id)})
    .on("postgres_changes",{event:"*",schema:"public",table:"community_groups"},()=>loadGroups(me.id))
    .subscribe();
   return()=>{supabase.removeChannel(c)};

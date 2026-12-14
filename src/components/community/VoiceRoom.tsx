@@ -1,3 +1,4 @@
+import { createPrayerPeerRecovery } from "./prayerPeerRecovery";
 import { audioTransportStats, iceExpiryMs, localAudioDescription, usableTurnServers, type PrayerIceCredentials } from "./prayerAudioTransport";
 import { GENERAL_PRAYER_ROOM_ID } from "./generalPrayerRoom";
 import DirectMessages from "./DirectMessages";
@@ -84,6 +85,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
   const audioNodes = useRef(new Map<string, HTMLAudioElement>());
   const channel = useRef<ReturnType<typeof supabase.channel> | null>(null);
   const peerTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const peerRecovery = useRef(new Map<string, () => void>());
   const iceQueues = useRef(new Map<string, RTCIceCandidateInit[]>());
   const offering = useRef(new Set<string>());
   const knownParticipants = useRef(new Set<string>());
@@ -201,6 +203,8 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
   const disposePeer = useCallback((id: string) => {
     clearTimeout(peerTimers.current.get(id));
     peerTimers.current.delete(id);
+    peerRecovery.current.get(id)?.();
+    peerRecovery.current.delete(id);
     analysers.current.get(id)?.source.disconnect();
     analysers.current.delete(id);
     reactionSentAt.current.delete(id);
@@ -253,13 +257,38 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
     finally { if (iceRequest.current?.promise === promise) iceRequest.current = undefined; }
   }, [groupId]);
 
+  const captureEpoch = useRef(0);
+  const stopCapture = useCallback(() => {
+    ++captureEpoch.current;
+    const captured = stream.current;
+    stream.current = null;
+    captured?.getTracks().forEach(track => {
+      track.enabled = false;
+      track.stop();
+    });
+    const analysis = analysers.current.get(userId);
+    analysis?.source.disconnect();
+    analysers.current.delete(userId);
+    for (const pc of peers.current.values()) {
+      for (const tx of pc.getTransceivers()) {
+        if (tx.receiver.track.kind === "audio" && tx.sender.track) void tx.sender.replaceTrack(null).catch(() => {});
+      }
+    }
+  }, [userId]);
+
+  const attachCaptureToPeer = useCallback(async (pc: RTCPeerConnection) => {
+    const track = stream.current?.getAudioTracks().find(track => track.readyState === "live") ?? null;
+    const tx = pc.getTransceivers().find(tx => tx.receiver.track.kind === "audio" && tx.direction !== "inactive" && tx.direction !== "stopped");
+    if (tx && tx.sender.track !== track) await tx.sender.replaceTrack(track);
+  }, []);
+
   const refreshModeration = useCallback(async (cancelled: () => boolean = () => false) => {
     const { data, error } = await supabase.rpc("prayer_room_controls", { _room: groupId });
     if (cancelled() || error || !data) return;
     setAuthority({ admin: data.admin, moderator: data.moderator });
     removedParticipants.current = new Set(data.removed_users);
     if (removedParticipants.current.has(userId)) {
-      stream.current?.getAudioTracks().forEach(track => { track.enabled = false; });
+      stopCapture();
       closeRoomRef.current();
       return;
     }
@@ -273,7 +302,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
       lastTurn.current = data.turn_at;
       setTurnNotice(true);
     }
-  }, [disposePeer, groupId, userId]);
+  }, [disposePeer, groupId, userId, stopCapture]);
 
   useEffect(() => {
     let cancelled = false;
@@ -301,7 +330,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
     const concurrent = peers.current.get(id);
     if (concurrent) return concurrent;
     const pc = new RTCPeerConnection({ iceServers });
-    stream.current?.getTracks().forEach(track => pc.addTrack(track, stream.current!));
+
     const markFailed = (reason: unknown) => {
       if (peers.current.get(id) !== pc) return;
       void audioTransportStats(pc).then(stats => {
@@ -330,16 +359,19 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
           }
         } catch (error) { console.warn("[voice-room] audio stats unavailable", error); }
         if (peers.current.get(id) !== pc) return;
-        if (Date.now() >= deadline) markFailed("NO_INBOUND_AUDIO");
+        if (Date.now() >= deadline) {
+          // A connected, muted peer can legitimately transmit no RTP.
+          if (pc.connectionState === "connected") {
+            peerTimers.current.delete(id);
+            setPeerState(id, "ready");
+          } else markFailed("NO_INBOUND_AUDIO");
+        }
         else watchAudio(deadline);
       }, 1500);
       peerTimers.current.set(id, timer);
     };
     setPeerState(id, "connecting");
     watchAudio(Date.now() + 18000);
-    pc.oniceconnectionstatechange = () => {
-      if (pc.iceConnectionState === "failed") markFailed("ICE_FAILED");
-    };
     pc.onicecandidateerror = event => {
       console.warn("[voice-room] ICE server error", { code: event.errorCode });
     };
@@ -377,29 +409,37 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
       event.track.addEventListener("unmute", playRemote, { once: true });
       playRemote();
     };
-    let restartAttempted = false;
+    const alive = () => peers.current.get(id) === pc && generation.current === version;
+    const transportState = () => pc.connectionState;
+    const recovery = createPrayerPeerRecovery({
+      initiator: userId < id,
+      alive,
+      state: transportState,
+      stable: () => pc.signalingState === "stable",
+      update: state => {
+        if (state === "failed") markFailed("ICE_RECOVERY_TIMEOUT");
+        else setPeerState(id, state);
+      },
+      restart: async () => {
+        const freshServers = await getIceServers();
+        if (!alive() || transportState() === "connected") return false;
+        if (pc.signalingState !== "stable") throw new Error("ICE restart signaling unavailable");
+        pc.setConfiguration({ ...pc.getConfiguration(), iceServers: freshServers });
+        const offer = await pc.createOffer({ iceRestart: true });
+        if (!alive() || transportState() === "connected") return false;
+        const description = await localAudioDescription(pc, offer);
+        if (!alive()) return false;
+        await send({ from: userId, to: id, kind: "offer", data: description });
+        return true;
+      },
+    });
+    peerRecovery.current.set(id, recovery.dispose);
     pc.onconnectionstatechange = () => {
-      if (peers.current.get(id) !== pc) return;
+      if (!alive()) return;
+      clearTimeout(peerTimers.current.get(id));
+      peerTimers.current.delete(id);
+      recovery.update();
       if (pc.connectionState === "connected") watchAudio(Date.now() + 12000);
-      else if (pc.connectionState === "failed") {
-        clearTimeout(peerTimers.current.get(id));
-        if (userId < id && !restartAttempted && pc.signalingState === "stable") {
-          restartAttempted = true;
-          setPeerState(id, "connecting");
-          void (async () => {
-            const freshServers = await getIceServers();
-            if (peers.current.get(id) !== pc) return;
-            pc.setConfiguration({ ...pc.getConfiguration(), iceServers: freshServers });
-            pc.restartIce();
-            watchAudio(Date.now() + 18000);
-            const description = await localAudioDescription(pc, await pc.createOffer({ iceRestart: true }));
-            if (peers.current.get(id) === pc) await send({ from: userId, to: id, kind: "offer", data: description });
-          })().catch(() => markFailed("ICE_RESTART_FAILED"));
-        } else markFailed("PEER_FAILED");
-      } else if (pc.connectionState === "disconnected") {
-        setPeerState(id, "connecting");
-        watchAudio(Date.now() + 18000);
-      }
     };
     peers.current.set(id, pc);
     return pc;
@@ -418,7 +458,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
 
   useEffect(() => {
     const muteMicrophone = () => {
-      stream.current?.getAudioTracks().forEach(track => { track.enabled = false; });
+      stopCapture();
       mutedRef.current = true;
       setMuted(true);
       void publishPresence();
@@ -434,7 +474,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("pagehide", muteMicrophone);
     };
-  }, [publishPresence]);
+  }, [publishPresence, stopCapture]);
 
   // Retry once the device regains internet connectivity, rather than requiring
   // the member to close and reopen the prayer room.
@@ -465,8 +505,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
     const release = () => {
       stopSubscribeTimer();
       generation.current += 1;
-      stream.current?.getTracks().forEach(track => track.stop());
-      stream.current = null;
+      stopCapture();
       for (const id of roomPeers.keys()) disposePeer(id);
       const activeChannel = channel.current;
       channel.current = null;
@@ -509,7 +548,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
       handRef.current = false;
       setStatus(labels.connecting);
       try {
-        if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) throw new Error("Live audio is not supported on this device");
+        if (!window.RTCPeerConnection) throw new Error("Live audio is not supported on this device");
         // Finish leaving the old channel before reading the current session.
         await channelClosed.current.catch(error => { console.warn('[voice-room] previous channel cleanup failed', error); });
         if (cancelled || generation.current !== thisGeneration) return;
@@ -531,25 +570,9 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
           }
         }
         if (cancelled || generation.current !== thisGeneration) return;
-        phase = "microphone";
-        const mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true }, video: false });
-        if (cancelled || generation.current !== thisGeneration) { mic.getTracks().forEach(t => t.stop()); return; }
-        // Join listening first: do not transmit microphone audio without an explicit tap.
-        mic.getAudioTracks().forEach(track => { track.enabled = false; });
-        stream.current = mic;
-        for (const track of mic.getAudioTracks()) {
-          track.addEventListener("ended", () => {
-            fail("MICROPHONE_TRACK_ENDED", true, t(
-              "The microphone stopped. Reconnecting…",
-              "El micrófono se detuvo. Reconectando…",
-              "O microfone parou. Reconectando…",
-            ));
-          }, { once: true });
-        }
         try {
           audioContext.current = new AudioContext();
           void audioContext.current.resume().catch(() => {});
-          analyseAudio(userId, mic);
         } catch { /* Voice playback does not require audio analysis. */ }
         const ch = supabase.channel(`voice-room:${groupId}`, {
           config: { private: true, broadcast: { self: false, ack: true }, presence: { key: userId } },
@@ -577,8 +600,9 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
               await pc.setRemoteDescription(new RTCSessionDescription(msg.data));
               await flushIce(msg.from);
               for (const transceiver of pc.getTransceivers()) {
-                if (transceiver.receiver.track.kind === "video") transceiver.direction = "inactive";
+                transceiver.direction = transceiver.receiver.track.kind === "audio" ? "sendrecv" : "inactive";
               }
+              await attachCaptureToPeer(pc);
               const answer = await localAudioDescription(pc, await pc.createAnswer());
               if (cancelled || generation.current !== thisGeneration || peers.current.get(msg.from) !== pc) return;
               await send({ from: userId, to: msg.from, kind: "answer", data: answer });
@@ -669,6 +693,10 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
             void (async () => {
               const pc = await getPeer(p.id);
               if (cancelled || generation.current !== thisGeneration || pc.signalingState !== "stable" || pc.localDescription) return;
+              if (!pc.getTransceivers().some(tx => tx.receiver.track.kind === "audio")) {
+                pc.addTransceiver("audio", { direction: "sendrecv" });
+              }
+              await attachCaptureToPeer(pc);
               const offer = await pc.createOffer();
               if (cancelled || peers.current.get(p.id) !== pc) return;
               const description = await localAudioDescription(pc, offer);
@@ -687,7 +715,6 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
         ch.subscribe(async (state, error) => {
           if (cancelled || generation.current !== thisGeneration) return;
           if (state === "SUBSCRIBED") {
-            if (!stream.current) return;
             phase = "presence";
             joinedAt.current ??= Date.now();
             try {
@@ -695,10 +722,6 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
               if (cancelled || generation.current !== thisGeneration) return;
               if (result !== "ok") { fail(`PRESENCE_${result.toUpperCase()}`, true); return; }
               stopSubscribeTimer();
-              if (!stream.current?.getAudioTracks().some(track => track.readyState === "live")) {
-                fail("MICROPHONE_TRACK_ENDED", true);
-                return;
-              }
               phase = "connected";
               reconnectAttempts.current = 0;
               setFailed(false);
@@ -734,8 +757,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
       roomOffers.clear();
       roomParticipants.clear();
       for (const id of Array.from(roomPeers.keys())) disposePeer(id);
-      stream.current?.getTracks().forEach(t => t.stop());
-      stream.current = null;
+      stopCapture();
       for (const timer of roomReactionTimers.values()) clearTimeout(timer);
       roomReactionTimers.clear();
       setReactions({});
@@ -744,14 +766,34 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
       audioContext.current = null;
       connecting.current = false;
     };
-  }, [groupId, userId, userName, notifyOnStart, inviteUserIds, inviteGroupIds, getPeer, getIceServers, flushIce, send, disposePeer, attempt, channelClosed, analyseAudio, showReaction, publishPresence, setPeerState, t, language, labels.connecting, labels.connected, labels.failure]);
+  }, [groupId, userId, userName, notifyOnStart, inviteUserIds, inviteGroupIds, getPeer, getIceServers, flushIce, send, disposePeer, attempt, channelClosed, analyseAudio, showReaction, publishPresence, setPeerState, t, language, labels.connecting, labels.connected, labels.failure, stopCapture, attachCaptureToPeer]);
 
-  const toggleHand = () => {
-    if (!connected) return;
-    const next = !handRef.current;
-    handRef.current = next;
-    setHand(next);
-    if (channel.current?.state === "joined") void publishPresence()?.catch(() => {});
+  const [handUpdating, setHandUpdating] = useState(false);
+  const [handError, setHandError] = useState(false);
+  const handInFlight = useRef(false);
+  const toggleHand = async () => {
+    if (!connected || handInFlight.current || channel.current?.state !== "joined") return;
+    const version = generation.current;
+    const previous = handRef.current;
+    handInFlight.current = true;
+    setHandUpdating(true);
+    setHandError(false);
+    handRef.current = !previous;
+    try {
+      const result = await publishPresence();
+      if (version !== generation.current) return;
+      if (result !== "ok") throw new Error("presence tracking was not confirmed");
+      setHand(!previous);
+    } catch {
+      if (version === generation.current) {
+        handRef.current = previous;
+        setHand(previous);
+        setHandError(true);
+      }
+    } finally {
+      handInFlight.current = false;
+      setHandUpdating(false);
+    }
   };
 
   const resumeRemoteAudio = useCallback(async () => {
@@ -768,30 +810,87 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
 
   const systemCall = useRef<string>();
 
-  const applyMute = useCallback((next: boolean) => {
-    const tracks = stream.current?.getAudioTracks().filter(track => track.readyState === "live");
-    if (!tracks?.length) return false;
-    tracks.forEach(track => { track.enabled = !next; });
-    mutedRef.current = next;
-    setMuted(next);
-    setMicControlError(false);
-    void publishPresence();
-    return true;
-  }, [publishPresence]);
+  const applyMute = useCallback(async (next: boolean) => {
+    if (next) {
+      stopCapture();
+      mutedRef.current = true;
+      setMuted(true);
+      setMicControlError(false);
+      void publishPresence();
+      return true;
+    }
+    if (!mutedRef.current && stream.current) return true;
+    if (!navigator.mediaDevices?.getUserMedia) return false;
+    stopCapture();
+    const version = generation.current;
+    const epoch = ++captureEpoch.current;
+    const current = () => version === generation.current && epoch === captureEpoch.current;
+    try {
+      const mic = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true }, video: false,
+      });
+      const track = mic.getAudioTracks()[0];
+      if (!current() || !track || track.readyState !== "live") {
+        mic.getTracks().forEach(item => item.stop());
+        return false;
+      }
+      track.enabled = false;
+      stream.current = mic;
+      await Promise.all([...peers.current.values()].map(async pc => {
+        try { await attachCaptureToPeer(pc); }
+        catch (error) { if (pc.signalingState !== "closed") throw error; }
+      }));
+      if (!current()) return false;
+      if (track.readyState !== "live") { stopCapture(); return false; }
+      track.addEventListener("ended", () => {
+        if (!current()) return;
+        stopCapture();
+        mutedRef.current = true;
+        setMuted(true);
+        setMicControlError(true);
+        void publishPresence();
+        const id = systemCall.current;
+        if (id) void prayerAudioRoute.requestSystemMute({ id, muted: true }).catch(() => {});
+      }, { once: true });
+      track.enabled = true;
+      analyseAudio(userId, mic);
+      mutedRef.current = false;
+      setMuted(false);
+      setMicControlError(false);
+      void publishPresence();
+      return true;
+    } catch {
+      if (current()) stopCapture();
+      return false;
+    }
+  }, [analyseAudio, attachCaptureToPeer, publishPresence, stopCapture, userId]);
 
   useEffect(() => {
     if (!nativePrayerAudio || !connected) return;
     let disposed = false;
     let callId: string | undefined;
     const muteListener = prayerAudioRoute.addListener("systemMute", ({ id, actionID, muted }) => {
-      void prayerAudioRoute.completeSystemMute({ actionID, applied: !disposed && id === callId && applyMute(muted) }).catch(() => {});
+      void (async () => {
+        const version = generation.current;
+        const applied = !disposed && id === callId && await applyMute(muted);
+        if (!applied && !muted && !disposed && id === callId && generation.current === version) setMicControlError(true);
+        const result = await prayerAudioRoute.completeSystemMute({ actionID, applied: applied && !disposed });
+        if (applied && !muted && !result.accepted && !disposed && generation.current === version) {
+          await applyMute(true);
+          setMicControlError(true);
+        }
+      })().catch(() => {});
+    });
+    const timedOut = prayerAudioRoute.addListener("systemMuteTimedOut", ({ id }) => {
+      if (disposed || id !== callId) return;
+      void applyMute(true).then(() => setMicControlError(true));
     });
     const endListener = prayerAudioRoute.addListener("systemCallEnded", ({ id }) => {
       if (disposed || id !== callId) return;
       applyMute(true);
       closeRoomRef.current();
     });
-    void Promise.all([muteListener, endListener]).then(async () => {
+    void Promise.all([muteListener, endListener, timedOut]).then(async () => {
       if (disposed) return;
       const { id } = await prayerAudioRoute.startSystemCall({ name });
       if (disposed) { await prayerAudioRoute.endSystemCall({ id }); return; }
@@ -811,6 +910,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
       if (callId) void prayerAudioRoute.endSystemCall({ id: callId }).catch(() => {});
       void muteListener.then(listener => listener.remove()).catch(() => {});
       void endListener.then(listener => listener.remove()).catch(() => {});
+      void timedOut.then(listener => listener.remove()).catch(() => {});
     };
   }, [connected, name, applyMute]);
 
@@ -827,10 +927,11 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
       void prayerAudioRoute.requestSystemMute({ id, muted: next }).catch(() => {
         if (generation.current === session && systemCall.current === id) setMicControlError(true);
       });
-    } else if (!applyMute(next)) {
-      setStatus(t("The microphone stopped. Retry the connection.", "El micrófono se detuvo. Reintenta la conexión.", "O microfone parou. Tente reconectar."));
-      setFailed(true);
-      return;
+    } else {
+      const version = generation.current;
+      void applyMute(next).then(applied => {
+        if (!applied && generation.current === version) setMicControlError(true);
+      });
     }
     void audioContext.current?.resume().catch(() => {});
     void resumeRemoteAudio();
@@ -857,7 +958,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
         }).catch(() => setAudioBlocked(true));
         return;
       }
-      stream.current?.getAudioTracks().forEach(track => { track.enabled = false; });
+      stopCapture();
       mutedRef.current = true;
       setMuted(true);
       void publishPresence();
@@ -868,7 +969,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
       void interruption.then(listener => listener.remove()).catch(() => {});
       void prayerAudioRoute.reset().catch(() => {});
     };
-  }, [connected, refreshRoutes, publishPresence, resumeRemoteAudio]);
+  }, [connected, refreshRoutes, publishPresence, resumeRemoteAudio, stopCapture]);
 
   useEffect(() => {
     const update = () => {
@@ -929,7 +1030,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
       </button>
       <button type="button" className="grid size-11 place-items-center rounded-full bg-secondary" disabled={!connected} aria-label={muted ? labels.unmute : labels.mute} aria-pressed={!muted}
         onClick={toggleMute}>{muted ? <MicOff size={17} /> : <Mic size={17} />}</button>
-      <button type="button" className="grid size-11 place-items-center rounded-full bg-red-600 text-white" aria-label={labels.leave}
+      <button type="button" className="grid size-11 place-items-center rounded-full bg-red-600 text-white" aria-label={t("Leave call for me", "Salir solo yo", "Sair apenas eu")}
         onClick={onClose}><Phone size={17} className="rotate-[135deg]" /></button>
     </div>;
     return minimizedCallHost ? createPortal(banner, minimizedCallHost) : banner;
@@ -963,11 +1064,12 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
         </ul>}
         {connected && hand && (
           <div className="pointer-events-none absolute inset-x-0 top-24 z-[5] flex justify-center">
-            <button type="button" onClick={toggleHand} className="pointer-events-auto inline-flex min-h-11 items-center gap-2 rounded-full border border-[#B7893E] bg-[#5C061F] px-4 text-sm font-semibold text-white shadow-md">
+            <button type="button" onClick={toggleHand} disabled={handUpdating} className="pointer-events-auto inline-flex min-h-11 items-center gap-2 rounded-full border border-[#B7893E] bg-[#5C061F] px-4 text-sm font-semibold text-white shadow-md">
               <Hand size={16} aria-hidden="true" />{lowerHandLabel}
             </button>
           </div>
         )}
+        {connected && handError && <p role="alert" className="mt-2 text-center text-sm text-destructive">{t("Could not update your raised hand.", "No se pudo actualizar tu mano.", "Não foi possível atualizar sua mão.")}</p>}
         {connected && audioStatus && <p className="mt-2 text-center text-sm text-muted-foreground" role={failed || peerFailed ? "alert" : "status"}>{audioStatus}</p>}
         {audioBlocked && <button type="button" className="mt-2 rounded-lg bg-secondary p-2 text-sm text-foreground"
           onClick={() => { void audioContext.current?.resume().catch(() => {}); void resumeRemoteAudio(); }}>
@@ -1132,11 +1234,11 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
           <button type="button" className={control(routes?.selected === "speaker" || menu === "route" ? activeTone : undefined)} disabled={!connected || !nativePrayerAudio}
             aria-expanded={menu === "route"} aria-label={t("Audio output", "Salida de audio", "Saída de áudio")}
             onClick={() => { refreshRoutes(); setMenu(current => current === "route" ? null : "route"); }}><Volume2 size={19} /></button>
-          <button type="button" className={control(hand ? handTone : undefined)} disabled={!connected} aria-pressed={hand}
+          <button type="button" className={control(hand ? handTone : undefined)} disabled={!connected || handUpdating} aria-pressed={hand}
             aria-label={hand ? lowerHandLabel : labels.hand} onClick={toggleHand}><Hand size={19} /></button>
           <button type="button" className={control(muted ? "bg-muted text-muted-foreground ring-border" : activeTone)} disabled={!connected} aria-pressed={!muted}
             aria-label={muted ? labels.unmute : labels.mute} onClick={toggleMute}>{muted ? <MicOff size={19} /> : <Mic size={19} />}</button>
-          <button type="button" className={control("bg-red-600 text-white ring-red-700 hover:bg-red-700")} aria-label={labels.leave} onClick={onClose}><Phone size={19} className="rotate-[135deg]" /></button>
+          <button type="button" className={control("bg-red-600 text-white ring-red-700 hover:bg-red-700")} aria-label={t("Leave call for me", "Salir solo yo", "Sair apenas eu")} onClick={onClose}><Phone size={19} className="rotate-[135deg]" /></button>
         </footer>
       </section>
     </div>

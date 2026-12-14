@@ -1,5 +1,6 @@
+import { createConversationMemory } from "./conversationMemory";
 import { ArrowLeft } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { supabase } from "@/integrations/supabase/client";
 import { isBlockedContent } from "@/lib/content-filter";
@@ -7,7 +8,22 @@ import type { Database } from "@/integrations/supabase/types";
 
 type Message = Database["public"]["Tables"]["community_direct_messages"]["Row"];
 
-export default function DirectMessages({ otherId, userId, name, language, onClose, inline = false }: {
+const directMemory = createConversationMemory<Message>();
+let directOwner: string | undefined;
+supabase.auth.onAuthStateChange((event, session) => {
+  const uid = session?.user.id;
+  if (event === "SIGNED_OUT" || (uid && uid !== directOwner)) {
+    directOwner = uid;
+    directMemory.clear();
+  }
+});
+
+type DirectProps = { otherId: string; userId: string; name: string; language: string; onClose: () => void; inline?: boolean };
+export default function DirectMessages(props: DirectProps) {
+  return <DirectMessagesView key={props.userId + ':' + props.otherId} {...props} />;
+}
+
+function DirectMessagesView({ otherId, userId, name, language, onClose, inline = false }: {
   otherId: string;
   userId: string;
   name: string;
@@ -15,49 +31,84 @@ export default function DirectMessages({ otherId, userId, name, language, onClos
   onClose: () => void;
   inline?: boolean;
 }) {
-  const [messages, setMessages] = useState<Message[]>([]);
+  const [messages, setMessages] = useState<Message[]>(() => directMemory.read(userId, otherId) ?? []);
+  const active = useRef(false);
+  const seq = useRef(0);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [sendError, setSendError] = useState(false);
   const t = (en: string, es: string, pt: string) => language === "es" ? es : language === "pt" ? pt : en;
   const load = useCallback(async () => {
+    if (!active.current) return;
+    const request = ++seq.current;
+    const epoch = directMemory.epoch();
     const { data, error } = await supabase.from("community_direct_messages").select("*")
       .or(`and(sender_id.eq.${userId},recipient_id.eq.${otherId}),and(sender_id.eq.${otherId},recipient_id.eq.${userId})`)
       .order("created_at", { ascending: false }).limit(50);
+    if (!active.current || request !== seq.current || epoch !== directMemory.epoch()) return;
     setLoadError(!!error);
+    if (error?.code === "42501") { directMemory.clear(); setMessages([]); return; }
     if (data) {
-      setMessages(data.reverse());
+      const rows = [...data].reverse();
+      directMemory.write(userId, otherId, rows, epoch);
+      setMessages(rows);
       const unread = data.filter(message => message.recipient_id === userId && !message.read_at).map(message => message.id);
       if (unread.length) await supabase.from("community_direct_messages").update({ read_at: new Date().toISOString() }).in("id", unread);
     }
   }, [userId, otherId]);
   useEffect(() => {
-    void load();
+    active.current = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = () => {
+      if (!active.current || timer !== undefined) return;
+      timer = setTimeout(() => { timer = undefined; void load(); }, 32);
+    };
+    const changed = (payload: { new: Record<string, unknown> }) => {
+      const row = payload.new;
+      if ((row.sender_id === userId && row.recipient_id === otherId) ||
+          (row.sender_id === otherId && row.recipient_id === userId)) schedule();
+    };
     const channel = supabase.channel(`direct-thread:${userId}:${otherId}`)
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "community_direct_messages", filter: `recipient_id=eq.${userId}` }, () => { void load(); })
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "community_direct_messages", filter: `sender_id=eq.${userId}` }, () => { void load(); })
-      .subscribe(status => { if (status === "SUBSCRIBED") void load(); });
-    const refresh = () => { if (!document.hidden) void load(); };
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "community_direct_messages", filter: `recipient_id=eq.${userId}` }, changed)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "community_direct_messages", filter: `sender_id=eq.${userId}` }, changed)
+      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "community_direct_messages", filter: `recipient_id=eq.${userId}` }, changed)
+      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "community_direct_messages", filter: `sender_id=eq.${userId}` }, changed)
+      .subscribe(status => { if (status === "SUBSCRIBED") schedule(); });
+    void load();
+    const refresh = () => { if (!document.hidden) schedule(); };
     document.addEventListener("visibilitychange", refresh);
-    return () => { document.removeEventListener("visibilitychange", refresh); void supabase.removeChannel(channel); };
+    window.addEventListener("online", refresh);
+    return () => {
+      active.current = false;
+      seq.current++;
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("online", refresh);
+      void supabase.removeChannel(channel);
+    };
   }, [load, userId, otherId]);
 
   const send = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    const epoch = directMemory.epoch();
     const body = draft.trim();
     if (!body || sending) return;
     if (isBlockedContent(body)) { setSendError(true); return; }
     setSending(true);
     try {
-      const { data, error } = await supabase.from("community_direct_messages").insert({ recipient_id: otherId, body }).select("id").single();
+      const { data, error } = await supabase.from("community_direct_messages").insert({ recipient_id: otherId, body }).select("*").single();
+      if (!active.current || epoch !== directMemory.epoch()) return;
       setSendError(!!error);
       if (!error) {
         setDraft("");
-        if (data?.id) void supabase.functions.invoke("community-push", {
-          body: { kind: "direct_message", message_id: data.id },
-        }).catch(() => {});
-        await load();
+        if (data?.id) {
+          // Render only after the server accepted the insert; don't wait for a second GET.
+          setMessages(current => current.some(row => row.id === data.id) ? current : [...current, data].slice(-50));
+          void supabase.functions.invoke("community-push", {
+            body: { kind: "direct_message", message_id: data.id },
+          }).catch(() => {});
+        }
       }
     } catch { setSendError(true); }
     finally { setSending(false); }
