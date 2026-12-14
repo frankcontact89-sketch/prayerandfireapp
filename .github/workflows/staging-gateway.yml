@@ -2,7 +2,7 @@ name: Test private staging gateway
 on:
   push:
     branches: [qa/staging-codespaces]
-    paths: ['ops/staging/Caddyfile','.github/workflows/staging-gateway.yml']
+    paths: ['ops/staging/**','.github/workflows/staging-gateway.yml']
 permissions:
   contents: read
 jobs:
@@ -71,3 +71,15 @@ jobs:
           check 404 GET /pg/ "${qa[@]}"
           check 404 GET /storage/v1/bucket "${qa[@]}"
           echo 'Private gateway allows intended routes and strips peer identity upstream.'
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate prepared Supabase configuration without launching any services
+        shell: bash
+        run: |
+          bash -n ops/staging/prepare-compose.sh
+          bash ops/staging/prepare-compose.sh "$RUNNER_TEMP/pf-prepare" "https://fixture-qa.tail00000.ts.net"
