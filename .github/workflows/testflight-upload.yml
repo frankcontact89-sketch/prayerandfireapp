@@ -4,15 +4,21 @@ on:
   workflow_dispatch:
     inputs:
       staging_ready:
-        description: Confirm isolated HTTPS staging and approved internal tester group verified
+        description: Confirm isolated HTTPS staging and the intended TestFlight audience
         type: boolean
         required: true
         default: false
       upload:
-        description: Submit signed internal-only IPA after all checks (otherwise export/check only)
+        description: Upload a signed IPA only after checks (otherwise compile the isolated fixture only)
         type: boolean
         required: true
         default: false
+      distribution:
+        description: External preparation uploads a candidate only; no group assignment or review
+        type: choice
+        options: [internal, external-preparation]
+        required: true
+        default: internal
 
 permissions:
   contents: read
@@ -54,13 +60,14 @@ jobs:
           fi
           echo "Required signing secret names are configured. Certificate validity will be checked on macOS."
 
-      - name: Verify both approved internal testers before signing
+      - name: Verify the approved TestFlight audience before signing
         if: inputs.upload == true
         env:
           ASC_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
           ASC_ISSUER: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           ASC_KEY_ID: NGM28WWYM2
           QA_TESTER_SHA: ${{ secrets.PF_QA_TESTER_EXPECTED_SHA }}
+          QA_DISTRIBUTION_MODE: ${{ inputs.distribution }}
         run: |
           node <<'JS'
           const { sign, createHash } = require('node:crypto');
@@ -85,25 +92,48 @@ jobs:
             const approved=(process.env.QA_TESTER_SHA||'').split(',').map(value=>value.trim().toLowerCase());
             if(approved.some(value=>!/^[a-f0-9]{64}$/.test(value)) || approved.length>2 || new Set(approved).size!==approved.length)
               throw Error('Tester approval configuration invalid');
-            // The previous single-tester format is recognized but cannot authorize a two-device upload.
-            if(approved.length!==2) throw Error('Two approved tester entries are required for upload');
+            const distribution = process.env.QA_DISTRIBUTION_MODE;
+            if(!['internal','external-preparation'].includes(distribution)) throw Error('Distribution mode invalid');
+            if(distribution==='internal' && approved.length!==2) throw Error('Two approved tester entries are required for internal upload');
             const expected = new Set(approved);
             const app=await get('/v1/apps/6757282653?fields%5Bapps%5D=bundleId');
             if(app.data?.attributes?.bundleId!=='com.frankcontact89.prayerandfiremobile') throw Error('Existing app record mismatch');
-            const groups=await get('/v1/apps/6757282653/betaGroups?limit=100');
+            const groups=await get('/v1/apps/6757282653/betaGroups?limit=100&fields%5BbetaGroups%5D=name,isInternalGroup,publicLinkEnabled,hasAccessToAllBuilds');
+            async function roster(group) {
+              return get('/v1/betaGroups/'+encodeURIComponent(group.id)+'/betaTesters?limit=100&fields%5BbetaTesters%5D=email,state');
+            }
+            function digest(a) {
+              if(!a?.email || !['ACCEPTED','INSTALLED'].includes(a.state)) throw Error('Approved automatic recipients must have accepted access');
+              return createHash('sha256').update(a.email.trim().toLowerCase()).digest('hex');
+            }
+            if(distribution==='external-preparation') {
+              if(groups.links?.next || !Array.isArray(groups.data) ||
+                 groups.data.some(row=>typeof row.attributes?.isInternalGroup!=='boolean' ||
+                     typeof row.attributes?.hasAccessToAllBuilds!=='boolean'))
+                throw Error('Could not verify automatic distribution on all existing beta groups');
+              const target=groups.data.filter(row=>row.attributes.name?.normalize('NFC')==='Líderes');
+              if(target.length!==1 || target[0].attributes.isInternalGroup || target[0].attributes.publicLinkEnabled!==false)
+                throw Error('Expected the existing private external tester group');
+              for(const group of groups.data.filter(row=>row.attributes.hasAccessToAllBuilds===true)) {
+                if(!group.attributes.isInternalGroup || approved.length!==1)
+                  throw Error('Unexpected automatic distribution configuration');
+                const members=await roster(group);
+                if(members.links?.next || members.data.length!==1 || digest(members.data[0].attributes)!==approved[0])
+                  throw Error('Automatic distribution would reach a recipient other than the approved owner');
+              }
+              console.log('External preparation audience verified. No external assignment or review will be requested.');
+              return;
+            }
             const internal=groups.data.filter(row=>row.attributes.isInternalGroup===true);
             if(groups.links?.next || internal.length!==1 || internal[0].attributes.publicLinkEnabled!==false)
               throw Error('Expected exactly one private internal group');
             // Without this on the existing group, upload alone does not distribute the build.
             if(internal[0].attributes.hasAccessToAllBuilds!==true)
               throw Error('Existing group does not automatically receive new internal builds');
-            const members=await get('/v1/betaGroups/'+encodeURIComponent(internal[0].id)+'/betaTesters?limit=100&fields%5BbetaTesters%5D=email,state');
+            const members=await roster(internal[0]);
             if(members.links?.next || members.data.length!==2) throw Error('Expected exactly two approved internal testers');
             for(const row of members.data) {
-              const a=row.attributes;
-              if(!a?.email || !['ACCEPTED','INSTALLED'].includes(a.state)) throw Error('Both testers must have accepted access');
-              const digest=createHash('sha256').update(a.email.trim().toLowerCase()).digest('hex');
-              if(!expected.delete(digest)) throw Error('Existing internal testers did not match the approved accounts');
+              if(!expected.delete(digest(row.attributes))) throw Error('Existing internal testers did not match the approved accounts');
             }
             if(expected.size!==0) throw Error('Existing internal testers did not match the approved accounts');
             console.log('Verified private internal audience: two approved testers with accepted access.');
@@ -112,12 +142,13 @@ jobs:
 
   build-and-upload:
     needs: signing-preflight
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 45
     env:
       APP_BUNDLE_ID: com.frankcontact89.prayerandfiremobile
       APP_VERSION: '1.2'
       BUILD_NUMBER: '47'
+      QA_DISTRIBUTION_MODE: ${{ inputs.distribution }}
       APPLE_TEAM_ID: 2UU7S882KZ
       APP_STORE_CONNECT_KEY_ID: NGM28WWYM2
 
@@ -196,7 +227,6 @@ jobs:
           echo "Preparing Prayer & Fire ${APP_VERSION} (${BUILD_NUMBER})"
 
       - name: Verify approved audio and notification isolation before packaging
-        if: inputs.upload == true
         run: |
           set -euo pipefail
           test -f src/components/community/prayerCaptureSender.ts
@@ -558,7 +588,14 @@ jobs:
         if: inputs.upload == true
         run: |
           xcodebuild -help > "$RUNNER_TEMP/xcode-export-help.log" 2>&1 || true
-          grep -q testFlightInternalTestingOnly "$RUNNER_TEMP/xcode-export-help.log" || { echo "Internal-only export flag unavailable"; exit 1; }
+          case "$QA_DISTRIBUTION_MODE" in
+            internal)
+              grep -q testFlightInternalTestingOnly "$RUNNER_TEMP/xcode-export-help.log" || { echo "Internal-only export flag unavailable"; exit 1; }
+              INTERNAL_FLAG='<key>testFlightInternalTestingOnly</key><true/>'
+              ;;
+            external-preparation) INTERNAL_FLAG='' ;;
+            *) exit 1 ;;
+          esac
           cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -566,8 +603,7 @@ jobs:
           <dict>
             <key>method</key>
             <string>app-store-connect</string>
-            <key>testFlightInternalTestingOnly</key>
-            <true/>
+            $INTERNAL_FLAG
             <key>destination</key>
             <string>export</string>
             <key>signingStyle</key>
@@ -663,19 +699,30 @@ jobs:
               raise SystemExit("Signed IPA has push, debug entitlement, or a remote WebView")
           PY
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")" = com.frankcontact89.prayerandfiremobile
-          /usr/libexec/PlistBuddy -c 'Print :testFlightInternalTestingOnly' "$RUNNER_TEMP/ExportOptions.plist" | grep -qx true
+          python3 - "$RUNNER_TEMP/ExportOptions.plist" "$QA_DISTRIBUTION_MODE" <<'PY'
+          import plistlib, sys
+          with open(sys.argv[1], "rb") as f: options = plistlib.load(f)
+          mode = sys.argv[2]
+          if mode == "internal":
+              assert options.get("testFlightInternalTestingOnly") is True
+          elif mode == "external-preparation":
+              assert "testFlightInternalTestingOnly" not in options
+          else: raise SystemExit("Distribution mode invalid")
+          assert options.get("destination") == "export"
+          PY
           grep -RqF -- "$STAGE_URL" "$APP/public"
           if grep -RqiE -- 'xikmhnulxksadgvzajdk|yecywtxbuhfukergbwfc' "$APP/public"; then
             echo "::error::Production API identifier found in packaged web assets."
             exit 1
           fi
-      - name: Recheck both approved internal testers immediately before upload
+      - name: Recheck the approved TestFlight audience immediately before upload
         if: inputs.upload == true
         env:
           ASC_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
           ASC_ISSUER: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           ASC_KEY_ID: NGM28WWYM2
           QA_TESTER_SHA: ${{ secrets.PF_QA_TESTER_EXPECTED_SHA }}
+          QA_DISTRIBUTION_MODE: ${{ inputs.distribution }}
         run: |
           node <<'JS'
           const { sign, createHash } = require('node:crypto');
@@ -700,25 +747,48 @@ jobs:
             const approved=(process.env.QA_TESTER_SHA||'').split(',').map(value=>value.trim().toLowerCase());
             if(approved.some(value=>!/^[a-f0-9]{64}$/.test(value)) || approved.length>2 || new Set(approved).size!==approved.length)
               throw Error('Tester approval configuration invalid');
-            // The previous single-tester format is recognized but cannot authorize a two-device upload.
-            if(approved.length!==2) throw Error('Two approved tester entries are required for upload');
+            const distribution = process.env.QA_DISTRIBUTION_MODE;
+            if(!['internal','external-preparation'].includes(distribution)) throw Error('Distribution mode invalid');
+            if(distribution==='internal' && approved.length!==2) throw Error('Two approved tester entries are required for internal upload');
             const expected = new Set(approved);
             const app=await get('/v1/apps/6757282653?fields%5Bapps%5D=bundleId');
             if(app.data?.attributes?.bundleId!=='com.frankcontact89.prayerandfiremobile') throw Error('Existing app record mismatch');
-            const groups=await get('/v1/apps/6757282653/betaGroups?limit=100');
+            const groups=await get('/v1/apps/6757282653/betaGroups?limit=100&fields%5BbetaGroups%5D=name,isInternalGroup,publicLinkEnabled,hasAccessToAllBuilds');
+            async function roster(group) {
+              return get('/v1/betaGroups/'+encodeURIComponent(group.id)+'/betaTesters?limit=100&fields%5BbetaTesters%5D=email,state');
+            }
+            function digest(a) {
+              if(!a?.email || !['ACCEPTED','INSTALLED'].includes(a.state)) throw Error('Approved automatic recipients must have accepted access');
+              return createHash('sha256').update(a.email.trim().toLowerCase()).digest('hex');
+            }
+            if(distribution==='external-preparation') {
+              if(groups.links?.next || !Array.isArray(groups.data) ||
+                 groups.data.some(row=>typeof row.attributes?.isInternalGroup!=='boolean' ||
+                     typeof row.attributes?.hasAccessToAllBuilds!=='boolean'))
+                throw Error('Could not verify automatic distribution on all existing beta groups');
+              const target=groups.data.filter(row=>row.attributes.name?.normalize('NFC')==='Líderes');
+              if(target.length!==1 || target[0].attributes.isInternalGroup || target[0].attributes.publicLinkEnabled!==false)
+                throw Error('Expected the existing private external tester group');
+              for(const group of groups.data.filter(row=>row.attributes.hasAccessToAllBuilds===true)) {
+                if(!group.attributes.isInternalGroup || approved.length!==1)
+                  throw Error('Unexpected automatic distribution configuration');
+                const members=await roster(group);
+                if(members.links?.next || members.data.length!==1 || digest(members.data[0].attributes)!==approved[0])
+                  throw Error('Automatic distribution would reach a recipient other than the approved owner');
+              }
+              console.log('External preparation audience verified. No external assignment or review will be requested.');
+              return;
+            }
             const internal=groups.data.filter(row=>row.attributes.isInternalGroup===true);
             if(groups.links?.next || internal.length!==1 || internal[0].attributes.publicLinkEnabled!==false)
               throw Error('Expected exactly one private internal group');
             // Without this on the existing group, upload alone does not distribute the build.
             if(internal[0].attributes.hasAccessToAllBuilds!==true)
               throw Error('Existing group does not automatically receive new internal builds');
-            const members=await get('/v1/betaGroups/'+encodeURIComponent(internal[0].id)+'/betaTesters?limit=100&fields%5BbetaTesters%5D=email,state');
+            const members=await roster(internal[0]);
             if(members.links?.next || members.data.length!==2) throw Error('Expected exactly two approved internal testers');
             for(const row of members.data) {
-              const a=row.attributes;
-              if(!a?.email || !['ACCEPTED','INSTALLED'].includes(a.state)) throw Error('Both testers must have accepted access');
-              const digest=createHash('sha256').update(a.email.trim().toLowerCase()).digest('hex');
-              if(!expected.delete(digest)) throw Error('Existing internal testers did not match the approved accounts');
+              if(!expected.delete(digest(row.attributes))) throw Error('Existing internal testers did not match the approved accounts');
             }
             if(expected.size!==0) throw Error('Existing internal testers did not match the approved accounts');
             console.log('Verified private internal audience: two approved testers with accepted access.');
@@ -771,10 +841,16 @@ jobs:
             const app = (await get('/v1/apps?filter%5BbundleId%5D=com.frankcontact89.prayerandfiremobile')).data[0];
             if (!app) throw Error('Prayer & Fire not found');
             for (let i=0;i<20;i++){
-              const build=(await get('/v1/builds?filter%5Bapp%5D='+app.id+'&filter%5Bversion%5D='+version)).data[0];
+              const build=(await get('/v1/builds?filter%5Bapp%5D='+app.id+'&filter%5Bversion%5D='+version+'&fields%5Bbuilds%5D=version,processingState,buildAudienceType')).data[0];
               const state=build?.attributes?.processingState || 'NOT_LISTED';
               if(state==='FAILED'||state==='INVALID') throw Error('Build '+state);
               if(state==='VALID'){
+                const expected = process.env.QA_DISTRIBUTION_MODE==='internal' ? 'INTERNAL_ONLY' : 'APP_STORE_ELIGIBLE';
+                if(build.attributes?.buildAudienceType!==expected) throw Error('Unexpected Apple build audience; do not distribute');
+                if(expected==='APP_STORE_ELIGIBLE') {
+                  console.log(JSON.stringify({build:version,processing:state,audience:'external-preparation',reviewRequested:false}));
+                  return;
+                }
                 const beta=(await get('/v1/buildBetaDetails?filter%5Bbuild%5D='+build.id)).data[0]?.attributes;
                 console.log(JSON.stringify({build:version,processing:state,internal:beta?.internalBuildState,external:beta?.externalBuildState}));
                 if(beta?.internalBuildState==='IN_BETA_TESTING')return;
