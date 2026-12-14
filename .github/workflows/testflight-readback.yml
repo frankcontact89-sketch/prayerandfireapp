@@ -51,6 +51,16 @@ jobs:
               const details=attrs.processingState==='VALID' ? (await get('/v1/buildBetaDetails?filter%5Bbuild%5D='+encodeURIComponent(row.id))).data[0]?.attributes : null;
               return { number:attrs.version, processing:attrs.processingState, expired:attrs.expired, internal:details?.internalBuildState??null };
             }));
-            console.log(JSON.stringify({ appIdentityVerified:true, internalGroups:groups.data.filter(row=>row.attributes.isInternalGroup===true).length, builds }));
+            if (groups.links?.next) throw Error('Incomplete group metadata');
+            const internal=groups.data.filter(row=>row.attributes.isInternalGroup===true);
+            const access=await Promise.all(internal.map(async row=>{
+              const testers=await get('/v1/betaGroups/'+encodeURIComponent(row.id)+'/betaTesters?limit=100');
+              return {
+                accessToAllBuilds:row.attributes.hasAccessToAllBuilds??null,
+                memberCount:testers.meta?.paging?.total??(testers.links?.next?null:testers.data.length),
+                publicLink:row.attributes.publicLinkEnabled===true
+              };
+            }));
+            console.log(JSON.stringify({ appIdentityVerified:true, internalGroups:internal.length, access, builds }));
           })().catch(e=>{console.error(/^App Store Connect HTTP \d+$/.test(e.message)?e.message:'Read-only Apple verification did not complete');process.exitCode=1;});
           JS
