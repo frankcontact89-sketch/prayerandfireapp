@@ -1,0 +1,100 @@
+name: TestFlight readiness (read only)
+on:
+  push:
+    branches: [test/ios-audio-readiness-2027]
+    paths: ['.github/workflows/testflight-readiness.yml']
+permissions:
+  contents: read
+concurrency:
+  group: pf-testflight-readiness-2027
+  cancel-in-progress: false
+jobs:
+  check:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/test/ios-audio-readiness-2027' && github.repository == 'frankcontact89-sketch/prayerandfireapp' && github.actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Check TestFlight and staging without mutations
+        env:
+          KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
+          ISSUER: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APPROVED: ${{ secrets.PF_QA_TESTER_EXPECTED_SHA }}
+          P12: ${{ secrets.IOS_DISTRIBUTION_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
+          PROFILE: ${{ secrets.IOS_APPSTORE_PROFILE_BASE64 }}
+          STAGE_URL: ${{ vars.PF_STAGING_SUPABASE_URL }}
+          STAGE_KEY: ${{ secrets.PF_STAGING_SUPABASE_PUBLISHABLE_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'JS'
+          const {sign,createHash}=require('node:crypto');
+          const app='6757282653', bundle='com.frankcontact89.prayerandfiremobile';
+          const bad=new Set(['xikmhnulxksadgvzajdk','yecywtxbuhfukergbwfc']);
+          const b64=x=>Buffer.from(JSON.stringify(x)).toString('base64url');
+          const verify=(ok,code)=>{ if(!ok)throw Error(code); };
+          function keyPEM(raw) {
+            const clean=s=>String(s||'').trim().replace(/^["']|["']$/g,'').replace(/\\n/g,'\n').replaceAll('\r','');
+            const pem=clean(raw);
+            return (pem.includes('BEGIN PRIVATE KEY')?pem:clean(Buffer.from(pem,'base64').toString('utf8')))
+              .match(/-----BEGIN PRIVATE KEY-----[\s\S]+?-----END PRIVATE KEY-----/)?.[0];
+          }
+          async function apple() {
+            const e=process.env;
+            const key=keyPEM(e.KEY);
+            verify(key && e.ISSUER,'APPLE_AUTH_CONFIGURED_NO');
+            const get=async path=>{
+              const host='https://api.appstoreconnect.apple.com',url=new URL(path,host);
+              verify(url.origin===host,'APPLE_ORIGIN_INVALID');
+              const now=Math.floor(Date.now()/1000);
+              const unsigned=b64({alg:'ES256',kid:e.KEY_ID||'NGM28WWYM2',typ:'JWT'})+'.'+b64({iss:e.ISSUER,iat:now,exp:now+240,aud:'appstoreconnect-v1'});
+              const sig=sign('sha256',Buffer.from(unsigned),{key,dsaEncoding:'ieee-p1363'}).toString('base64url');
+              const r=await fetch(url,{method:'GET',headers:{authorization:'Bearer '+unsigned+'.'+sig},redirect:'error',signal:AbortSignal.timeout(10000)});
+              verify(r.ok,r.status===401||r.status===403?'APPLE_READ_ACCESS_NO':'APPLE_READ_FAILED');
+              return r.json();
+            };
+            const [row,groupInfo,list]=await Promise.all([get('/v1/apps/'+app),get('/v1/apps/'+app+'/betaGroups?limit=100'),get('/v1/builds?filter%5Bapp%5D='+app+'&sort=-uploadedDate&limit=5')]);
+            verify(row.data?.id===app&&row.data?.attributes?.bundleId===bundle,'APPLE_APP_MISMATCH');
+            console.log('APPLE_APP_MATCH YES');
+            const candidates=list.data?.filter(x=>!x.attributes?.expired&&x.attributes?.processingState==='VALID')||[];
+            const details=await Promise.all(candidates.map(x=>get('/v1/builds/'+encodeURIComponent(x.id)+'/buildBetaDetail')));
+            console.log('PRIOR_INTERNAL_BETA_IN_TESTING '+(details.some(r=>r.data?.attributes?.internalBuildState==='IN_BETA_TESTING')?'YES':'NO'));
+            const gs=groupInfo.data?.filter(g=>g.attributes?.isInternalGroup===true)||[];
+            if(groupInfo.links?.next||gs.length!==1||gs[0]?.attributes?.publicLinkEnabled===true){
+              console.log('EXISTING_APPROVED_AUDIENCE VERIFIED_NO');return;
+            }
+            const ms=await get('/v1/betaGroups/'+encodeURIComponent(gs[0].id)+'/betaTesters?limit=100');
+            const match=!ms.links?.next&&ms.data?.length===1&&/^[a-f0-9]{64}$/.test(e.APPROVED||'')&&
+              createHash('sha256').update(String(ms.data[0].attributes?.email||'').toLowerCase().trim()).digest('hex')===e.APPROVED;
+            console.log('EXISTING_APPROVED_SINGLE_TESTER '+(match?'VERIFIED_YES':'VERIFIED_NO'));
+            console.log('TWO_TESTER_ACCESS NOT_VERIFIED');
+          }
+          async function stage(){
+            const raw=process.env.STAGE_URL||'', key=process.env.STAGE_KEY||'';
+            let u; try{u=new URL(raw);}catch{throw Error('STAGE_URL_MISSING_OR_INVALID');}
+            const ref=u.hostname.match(/^([a-z0-9]{20})[.]supabase[.]co$/)?.[1];
+            verify(ref && !bad.has(ref) && u.origin===raw && u.protocol==='https:', 'STAGE_ORIGIN_NOT_APPROVED');
+            let ok=/^sb_publishable_[A-Za-z0-9_-]{12,}$/.test(key);
+            if(!ok){
+              try{
+                const claims=JSON.parse(Buffer.from(key.split('.')[1],'base64url'));
+                ok=claims.role==='anon' && claims.ref===ref;
+              }catch{}
+            }
+            verify(ok,'STAGE_KEY_MISSING_OR_UNSAFE');
+            const r=await fetch(u.origin+'/auth/v1/health',{method:'GET',headers:{apikey:key},redirect:'error',signal:AbortSignal.timeout(10000)});
+            verify(r.ok, 'STAGE_HEALTH_NOT_READY');
+            console.log('STAGE_AUTH_HEALTH YES (not a two-device audio test)');
+          }
+          const allowed=new Set(['APPLE_AUTH_CONFIGURED_NO','APPLE_ORIGIN_INVALID','APPLE_READ_ACCESS_NO','APPLE_READ_FAILED','APPLE_APP_MISMATCH','STAGE_URL_MISSING_OR_INVALID','STAGE_ORIGIN_NOT_APPROVED','STAGE_KEY_MISSING_OR_UNSAFE','STAGE_HEALTH_NOT_READY']);
+          console.log('ORIGINAL_SIGNING_INPUTS_PRESENT '+(['P12','P12_PASSWORD','PROFILE'].every(n=>process.env[n])?'YES':'NO'));
+          (async()=>{
+            const outcomes=await Promise.allSettled([apple(),stage()]);
+            outcomes.forEach((x,i)=>{ if(x.status==='rejected'){
+              const code=x.reason?.message;
+              console.log((i===0?'APPLE':'STAGE')+' CHECK '+(allowed.has(code)?code:'UNVERIFIED'));
+              process.exitCode=1;
+            }});
+          })().catch(()=>{console.log('READ_ONLY_CHECK_INCOMPLETE');process.exitCode=1;});
+          JS
