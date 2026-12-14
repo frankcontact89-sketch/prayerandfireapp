@@ -2,6 +2,14 @@
   admin off
   auto_https off
 }
+(isolated_backend) {
+  reverse_proxy 127.0.0.1:18000 {
+    header_up -Tailscale-User-Login
+    header_up -Tailscale-User-Name
+    header_up -Tailscale-User-Profile-Pic
+  }
+}
+
 :18960 {
   bind 127.0.0.1
 
@@ -44,13 +52,5 @@
 
   handle {
     respond 404
-  }
-}
-
-(isolated_backend) {
-  reverse_proxy 127.0.0.1:18000 {
-    header_up -Tailscale-User-Login
-    header_up -Tailscale-User-Name
-    header_up -Tailscale-User-Profile-Pic
   }
 }
