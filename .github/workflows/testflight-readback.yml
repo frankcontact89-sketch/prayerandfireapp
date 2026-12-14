@@ -1,0 +1,56 @@
+name: Read TestFlight status (no upload)
+on:
+  workflow_dispatch:
+  push:
+    branches: [fix/iphone-community-prayer-qa]
+    paths: ['.github/workflows/testflight-readback.yml']
+permissions:
+  contents: read
+jobs:
+  read-only:
+    if: github.ref_name == 'fix/iphone-community-prayer-qa'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - name: Check internal availability without modifying Apple
+        env:
+          ASC_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
+          ASC_ISSUER: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          ASC_KEY_ID: NGM28WWYM2
+        run: |
+          node <<'JS'
+          const { sign } = require('node:crypto');
+          const raw = (process.env.ASC_KEY || '').trim();
+          const normalize = s => s.trim().replace(/^["']|["']$/g,'').replace(/\\n/g,'\n').replaceAll('\r','');
+          let key = normalize(raw);
+          if (!key.includes('BEGIN PRIVATE KEY')) key = normalize(Buffer.from(raw.replace(/\s+/g, ''),'base64').toString('utf8'));
+          const pem = key.match(/-----BEGIN PRIVATE KEY-----[\s\S]+?-----END PRIVATE KEY-----/)?.[0];
+          const b64 = obj => Buffer.from(JSON.stringify(obj)).toString('base64url');
+          if (!pem || !process.env.ASC_ISSUER) { console.error('Existing CI Apple credentials unavailable'); process.exit(1); }
+          async function get(path) {
+            const now = Math.floor(Date.now()/1000);
+            const header = b64({alg:'ES256',kid:process.env.ASC_KEY_ID,typ:'JWT'});
+            const payload = b64({iss:process.env.ASC_ISSUER,iat:now,exp:now+300,aud:'appstoreconnect-v1'});
+            const unsigned = header+'.'+payload;
+            const sig = sign('sha256',Buffer.from(unsigned),{key:pem,dsaEncoding:'ieee-p1363'}).toString('base64url');
+            const r=await fetch(new URL(path,'https://api.appstoreconnect.apple.com'),{method:'GET',redirect:'error',headers:{authorization:'Bearer '+unsigned+'.'+sig},signal:AbortSignal.timeout(15000)});
+            if (!r.ok) throw Error('App Store Connect HTTP '+r.status);
+            return r.json();
+          }
+          (async()=>{
+            const candidates=(await get('/v1/apps?filter%5BbundleId%5D=com.frankcontact89.prayerandfiremobile')).data;
+            const app=candidates.find(x=>x.id==='6757282653');
+            if (!app) throw Error('Configured Apple application did not match Prayer & Fire Global');
+            const appId=encodeURIComponent(app.id);
+            const [latest,groups] = await Promise.all([
+              get('/v1/builds?filter%5Bapp%5D='+appId+'&sort=-uploadedDate&limit=3'),
+              get('/v1/apps/'+appId+'/betaGroups?limit=100'),
+            ]);
+            const builds=await Promise.all(latest.data.map(async row=>{
+              const attrs=row.attributes;
+              const details=attrs.processingState==='VALID' ? (await get('/v1/buildBetaDetails?filter%5Bbuild%5D='+encodeURIComponent(row.id))).data[0]?.attributes : null;
+              return { number:attrs.version, processing:attrs.processingState, expired:attrs.expired, internal:details?.internalBuildState??null };
+            }));
+            console.log(JSON.stringify({ appIdentityVerified:true, internalGroups:groups.data.filter(row=>row.attributes.isInternalGroup===true).length, builds }));
+          })().catch(e=>{console.error(/^App Store Connect HTTP \d+$/.test(e.message)?e.message:'Read-only Apple verification did not complete');process.exitCode=1;});
+          JS
