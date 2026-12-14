@@ -1,0 +1,35 @@
+name: Rehearse isolated staging schema
+on:
+  push:
+    branches: [qa/staging-codespaces]
+    paths: ['.github/workflows/staging-schema-rehearsal.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  replay:
+    if: github.ref == 'refs/heads/qa/staging-codespaces'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.119.0
+      - name: Replay repository migrations in an unlinked, disposable database
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD SUPABASE_SERVICE_ROLE_KEY
+          wd="$RUNNER_TEMP/staging-schema-qa"
+          mkdir -m 700 -p "$wd/supabase/migrations"
+          trap 'supabase --workdir "$wd" stop --no-backup >/dev/null 2>&1 || true' EXIT
+          printf '%s\n' 'project_id = "prayer-fire-staging-rehearsal"' '[auth]' 'enable_signup = false' '[db.seed]' 'enabled = false' > "$wd/supabase/config.toml"
+          cp supabase/migrations/*.sql "$wd/supabase/migrations/"
+          if ! supabase --workdir "$wd" start -x studio,imgproxy >"$wd/start.log" 2>&1; then
+            python -c 'import re,sys; t=open(sys.argv[1]).read(); print("Failed at:",next(iter(re.findall(r"(?i)applying migration ([a-z0-9_.-]+)",t)[-1:]),"startup")); print("SQLSTATE:",next(iter(re.findall(r"SQLSTATE ([0-9A-Z]{5})",t)[-1:]),"unknown"))' "$wd/start.log"
+            exit 1
+          fi
+          docker exec supabase_db_prayer-fire-staging-rehearsal psql -X -U postgres -v ON_ERROR_STOP=1 -c "do \$\$ declare rel text; begin foreach rel in array array['profiles','community_groups','community_messages','community_direct_messages','prayer_room_participant_controls','user_push_tokens'] loop if to_regclass('public.' || rel) is null then raise exception 'Schema missing %',rel; end if; end loop; if exists (select from auth.users) or exists(select from public.user_push_tokens) then raise exception 'Expected zero device tokens and users'; end if; end \$\$;"
