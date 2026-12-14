@@ -1,0 +1,79 @@
+name: Existing TestFlight signing check (no upload)
+on:
+  push:
+    branches: [test/ios-audio-readiness-2027]
+    paths: ['.github/workflows/testflight-signing-check.yml']
+permissions:
+  contents: read
+jobs:
+  signature:
+    if: github.repository == 'frankcontact89-sketch/prayerandfireapp' && github.ref == 'refs/heads/test/ios-audio-readiness-2027' && github.actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Compare existing distribution identity and App Store profile offline
+        env:
+          IOS_P12: ${{ secrets.IOS_DISTRIBUTION_P12_BASE64 }}
+          IOS_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
+          IOS_PROFILE: ${{ secrets.IOS_APPSTORE_PROFILE_BASE64 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64, binascii, datetime, hashlib, os, pathlib, plistlib, re, subprocess, sys, tempfile
+          team='2UU7S882KZ'
+          app='com.frankcontact89.prayerandfiremobile'
+          def need(value, stage):
+              if not value: raise ValueError(stage)
+          def cmd(args, payload=None):
+              r=subprocess.run(['openssl',*args],input=payload,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10)
+              return r.stdout if r.returncode==0 else None
+          def decode(name):
+              raw=re.sub(r'\s+', '', os.environ.get(name,''))
+              return base64.b64decode(raw,validate=True)
+          stage='PROFILE_DECODE'
+          try:
+              os.umask(0o077)
+              with tempfile.TemporaryDirectory() as temp:
+                  base=pathlib.Path(temp)
+                  profile=base/'profile'; pkcs=base/'identity'
+                  profile.write_bytes(decode('IOS_PROFILE'))
+                  pkcs.write_bytes(decode('IOS_P12'))
+                  data=cmd(['cms','-verify','-inform','DER','-in',str(profile),'-noverify'])
+                  need(data, 'PROFILE_CMS_DECODE')
+                  stage='PROFILE_CONSTRAINTS'
+                  p=plistlib.loads(data); e=p.get('Entitlements',{})
+                  need(e.get('application-identifier')==team+'.'+app and p.get('TeamIdentifier')==[team],'PROFILE_APP_OR_TEAM')
+                  need(e.get('get-task-allow') is False and not p.get('ProvisionedDevices') and not p.get('ProvisionsAllDevices'),'PROFILE_NOT_APP_STORE')
+                  exp=p.get('ExpirationDate'); now=datetime.datetime.now(datetime.timezone.utc)
+                  if exp is not None and exp.tzinfo is None: exp=exp.replace(tzinfo=datetime.timezone.utc)
+                  need(exp is not None and exp>now,'PROFILE_EXPIRED')
+                  stage='PKCS12_READ'
+                  env=['-passin','env:IOS_PASSWORD']
+                  certpem=cmd(['pkcs12','-in',str(pkcs),'-clcerts','-nokeys',*env])
+                  legacy=False
+                  if not certpem:
+                      certpem=cmd(['pkcs12','-legacy','-in',str(pkcs),'-clcerts','-nokeys',*env])
+                      legacy=True
+                  need(certpem,'IDENTITY_CERT_NOT_READABLE')
+                  cert=cmd(['x509','-outform','DER'],certpem)
+                  need(cert and any(hashlib.sha256(cert).digest()==hashlib.sha256(c).digest() for c in p.get('DeveloperCertificates',[])),
+                       'CERT_NOT_IN_PROFILE')
+                  need(cmd(['x509','-noout','-checkend','0'],certpem) is not None,'CERT_EXPIRED')
+                  subject=cmd(['x509','-noout','-subject'],certpem)
+                  need(subject and b'Apple Distribution' in subject,'CERT_WRONG_TYPE')
+                  stage='IDENTITY_MATCH'
+                  # Keep decoded key only in memory, and compare public keys without printing any bytes.
+                  private=cmd(['pkcs12',*(['-legacy'] if legacy else []),'-in',str(pkcs),'-nocerts','-nodes',*env])
+                  need(private,'PRIVATE_KEY_NOT_READABLE')
+                  pub=cmd(['pkey','-pubout'],private); del private
+                  certpub=cmd(['x509','-noout','-pubkey'],certpem)
+                  need(pub and certpub and pub.strip()==certpub.strip(),'PRIVATE_KEY_DOES_NOT_MATCH_CERT')
+                  print('EXISTING_APP_STORE_PROFILE_AND_DISTRIBUTION_IDENTITY_MATCH YES')
+                  print('APPLE_TRUST_CHAIN_AND_REAL_MACOS_SIGNING NOT_ATTEMPTED')
+          except (ValueError,TypeError,KeyError,subprocess.SubprocessError,OSError,binascii.Error) as exc:
+              allowed={'PROFILE_CMS_DECODE','PROFILE_APP_OR_TEAM','PROFILE_NOT_APP_STORE','PROFILE_EXPIRED','IDENTITY_CERT_NOT_READABLE','CERT_NOT_IN_PROFILE','CERT_EXPIRED','CERT_WRONG_TYPE','PRIVATE_KEY_NOT_READABLE','PRIVATE_KEY_DOES_NOT_MATCH_CERT'}
+              code=str(exc) if str(exc) in allowed else stage
+              print('SIGNING_CHECK_FAILED '+code)
+              sys.exit(1)
+          PY
