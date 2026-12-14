@@ -884,6 +884,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
     Math.floor(elapsed / 60) % 60, elapsed % 60,
   ].map(value => String(value).padStart(2, "0")).join(":");
   const lowerHandLabel = t("Lower hand", "Bajar la mano", "Abaixar a mão");
+  const activeLabel = t("Prayer in progress", "Oración en curso", "Oração em andamento");
   const count = `${participants.length} ${participants.length === 1 ? t("participant", "participante", "participante") : labels.participants.toLowerCase()}`;
   const control = (tone = "bg-background text-foreground ring-border") =>
     `grid size-12 shrink-0 place-items-center rounded-full ring-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-40 sm:size-14 ${tone}`;
@@ -926,7 +927,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
           <span className="block truncate text-xs text-muted-foreground">{audioStatus || (connected ? `${count} · ${duration}` : status)}</span>
         </span>
       </button>
-      <button type="button" className="grid size-11 place-items-center rounded-full bg-secondary" disabled={!connected} aria-label={muted ? labels.unmute : labels.mute}
+      <button type="button" className="grid size-11 place-items-center rounded-full bg-secondary" disabled={!connected} aria-label={muted ? labels.unmute : labels.mute} aria-pressed={!muted}
         onClick={toggleMute}>{muted ? <MicOff size={17} /> : <Mic size={17} />}</button>
       <button type="button" className="grid size-11 place-items-center rounded-full bg-red-600 text-white" aria-label={labels.leave}
         onClick={onClose}><Phone size={17} className="rotate-[135deg]" /></button>
@@ -939,18 +940,18 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
       <section role="dialog" aria-modal="true" aria-label={labels.title}
         className="relative flex h-[min(78dvh,720px)] min-h-0 w-full max-w-2xl flex-col rounded-t-[2rem] bg-background px-3 text-foreground shadow-2xl sm:px-5"
         style={{ paddingBottom: "max(12px, env(safe-area-inset-bottom))" }}>
-        <button type="button" className="mx-auto flex h-6 w-16 shrink-0 items-center justify-center"
-          aria-label={t("Minimize call", "Minimizar llamada", "Minimizar chamada")} onClick={() => { closeMenu(); onMinimize(); }}>
+        <div aria-hidden="true" className="mx-auto flex h-6 w-16 shrink-0 items-center justify-center">
           <span className="h-1 w-9 rounded-full bg-muted-foreground/40" />
-        </button>
+        </div>
         <header className="grid shrink-0 grid-cols-[44px_minmax(0,1fr)_44px] items-start gap-2 border-b border-border pb-3 text-center">
           <button type="button" className={buttonClass} aria-label={t("Minimize call", "Minimizar llamada", "Minimizar chamada")}
             onClick={() => { closeMenu(); onMinimize(); }}><ChevronDown size={20} /></button>
           <div className="min-w-0">
             <h2 className="truncate text-lg font-semibold">{name}</h2>
-            <p className="text-xs text-muted-foreground tabular-nums" role="status">
-              {connected ? `${count} · ${duration}` : status === "Connecting…" ? labels.connecting : status}
+            <p className="text-xs font-medium text-foreground" role="status">
+              {connected ? activeLabel : status === "Connecting…" ? labels.connecting : status}
             </p>
+            {connected && <p className="text-xs text-muted-foreground tabular-nums">{count} · {duration}</p>}
           </div>
           <button type="button" className={buttonClass} aria-label={labels.participants} aria-expanded={menu === "participants"}
             onClick={event => { event.stopPropagation(); setMenu(current => current === "participants" ? null : "participants"); }}><Users size={18} /></button>
@@ -1032,7 +1033,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
             {authority.moderator && <>
               <button type="button" disabled={moderationStatus === "saving"} className="min-h-11 px-2 text-sm" onClick={() => void moderate(selectedPerson, "turn")}>{t("Give the floor", "Dar la palabra", "Dar a palavra")}</button>
               {authority.admin && <button type="button" disabled={moderationStatus === "saving"} className="min-h-11 px-2 text-sm" onClick={() => void moderate(selectedPerson, "moderator")}>{t("Make moderator", "Asignar moderador", "Nomear moderador")}</button>}
-              <button type="button" disabled={moderationStatus === "saving"} className="min-h-11 px-2 text-sm text-destructive" onClick={() => setModerationStatus("confirm")}>{t("Remove from room", "Retirar de la sala", "Remover da sala")}</button>
+              <button type="button" disabled={moderationStatus === "saving"} className="min-h-11 px-2 text-sm text-destructive" onClick={() => setModerationStatus(moderationStatus === "confirm" ? undefined : "confirm")}>{moderationStatus === "confirm" ? t("Cancel removal", "Cancelar retiro", "Cancelar remoção") : t("Remove from room", "Retirar de la sala", "Remover da sala")}</button>
               {moderationStatus === "confirm" && <button type="button" className="min-h-11 px-2 text-sm font-semibold text-destructive" onClick={() => void moderate(selectedPerson, "remove")}>{t("Confirm removal", "Confirmar retiro", "Confirmar remoção")}</button>}
               {moderationStatus === "saved" && <p role="status" className="text-sm">{t("Action applied", "Acción aplicada", "Ação aplicada")}</p>}
               {moderationStatus === "error" && <p role="alert" className="text-sm text-destructive">{t("Action could not be applied", "No se pudo aplicar la acción", "Não foi possível aplicar a ação")}</p>}

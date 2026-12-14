@@ -26,6 +26,7 @@ import { LibraryArticleScreen } from "@/components/LibraryArticleScreen";
 import { FavoritesScreen } from "@/components/FavoritesScreen";
 
 import { supabase } from "@/integrations/supabase/client";
+import { releaseThisDeviceBeforeSignOut } from "@/lib/push";
 import { BibleRefProvider, type ParsedRef } from "@/lib/bible-refs";
 import { translations } from "@/config/translations";
 import { getLastReadAtMs, setLastReadAtNow } from "@/lib/notifications-last-seen";
@@ -692,6 +693,7 @@ export default function Index() {
             onToggleDarkMode={toggleDarkMode}
             onSignOut={async () => {
               try {
+                await releaseThisDeviceBeforeSignOut().catch(() => {});
                 const { error } = await supabase.auth.signOut();
                 if (error) throw error;
               } catch (err) {

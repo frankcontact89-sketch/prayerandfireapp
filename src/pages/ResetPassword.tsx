@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/integrations/supabase/client";
+import { releaseThisDeviceBeforeSignOut } from "@/lib/push";
 import entryLogo from "@/assets/prayer-fire-entry-logo.png";
 
 const ResetPassword = () => {
@@ -39,6 +40,7 @@ const ResetPassword = () => {
       }
 
       toast({ title: "Password updated", description: "Please sign in with your new password." });
+      await releaseThisDeviceBeforeSignOut().catch(() => {});
       await supabase.auth.signOut();
       navigate("/", { replace: true });
     } catch (error) {

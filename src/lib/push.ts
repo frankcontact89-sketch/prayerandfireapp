@@ -271,6 +271,26 @@ export async function disablePush() {
   }
 }
 
+/** Release just this iPhone's registration before the normal sign-out.
+ * Never block sign-out indefinitely or attempt to change another device. */
+export async function releaseThisDeviceBeforeSignOut() {
+  if (!(await pushSupported())) return;
+  if (pendingOperation) await pendingOperation.catch(() => {});
+  const { data: { session } } = await supabase.auth.getSession();
+  const uid = session?.user.id;
+  const token = uid && localStorage.getItem(installTokenKey(uid));
+  if (!uid || !token) return;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2500);
+  try {
+    const { error } = await db.from("user_push_tokens").delete()
+      .eq("user_id", uid).eq("token", token).abortSignal(controller.signal);
+    if (!error && !controller.signal.aborted) localStorage.removeItem(installTokenKey(uid));
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function resumePush() {
   if (!pushPreferred() || !(await pushSupported())) return;
   try {

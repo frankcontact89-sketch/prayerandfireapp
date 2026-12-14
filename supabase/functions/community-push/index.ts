@@ -273,12 +273,14 @@ Deno.serve(async (req) => {
       else {
         failures.push(`${res.status}`);
         // Apple/Google told us this device is gone → stop using it.
-        if (res.status === 410 || /BadDeviceToken|Unregistered|NotRegistered/i.test(res.text)) {
+        // APNs BadDeviceToken can indicate an environment mismatch. Do not
+        // disable a valid production installation on that ambiguous error.
+        if (isApple ? res.status === 410 : /Unregistered|NotRegistered/i.test(res.text)) {
           await admin.from("user_push_tokens").update({ enabled: false }).eq("token", row.token);
         }
       }
-    } catch (e) {
-      failures.push((e as Error)?.message ?? "send_failed");
+    } catch {
+      failures.push("send_failed");
     }
   }
 

@@ -32,3 +32,12 @@
 4. **Alertas:** activar en A y B, salir y volver de Ajustes; verificar que la app y servidor coinciden. Probar DM, mensaje de grupo, mención y aviso fijado con pantalla abierta, en segundo plano y bloqueada. Tocar alerta y verificar destino. Apagar en A y verificar que B sigue recibiendo. Comprobar resultados APNs sin exponer claves o tokens. Si se necesitan anuncios fuera de Community, confirmar el origen y el público antes de habilitar una ruta.
 5. **Diseño y regresiones:** ES/EN/PT, claro/oscuro; contraste, VoiceOver para los controles principales, botones sin recortes, notas de voz, adjuntos, reacciones, grupos, búsqueda y las pantallas no relacionadas.
 6. **Criterio final:** los dos iPhones deben oírse mutuamente y la prueba de avisos reales debe pasar, además de las pruebas automatizadas. No publicar en App Store sin autorización.
+
+## Ampliación de Community
+
+- Conversaciones con filtros Todos / No leídos / Favoritos / Grupos, búsqueda sin depender de acentos, y salida clara de búsqueda. Las preferencias de chats privados se guardan por cuenta y teléfono; no se promete sincronización entre dispositivos.
+- La invitación expira en el servidor. Su QR se crea localmente, sin enviar el enlace ni el token a un proveedor de QR. Compartir conserva la hoja nativa de iOS. Revocar pide confirmación, e invalida enlace y QR.
+- La eliminación confirmada de un grupo hace una sola operación y requiere una fila eliminada. El servidor conserva la autoridad y sus cascadas; el cliente ya no borra membresías antes de saber si la eliminación está autorizada. Guardar nombre o foto requiere confirmación de la fila para no mostrar falsos éxitos.
+- Cerrar sesión intenta quitar solo el registro de avisos de ese dispositivo, no los demás. Si el servidor no responde o el teléfono aún no conoce su token, no se eliminan registros ajenos. Un rechazo ambiguo de APNs por un token no desactiva por sí solo el dispositivo.
+- La revisión de Explore solo afecta grupos inequívocamente de QA. Conservar registros y mensajes; prohibido filtrar por coincidencias vagas de nombres. Probar como usuario normal y como administrador.
+- Al probar invitaciones, comprobar además QR en un segundo teléfono, revocación, y que pasar a otro grupo no reutiliza el enlace anterior. En administración, cancelar revocación y expulsión no debe cambiar registros; un permiso del servidor rechazado no debe parecer exitoso.

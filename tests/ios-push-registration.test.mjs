@@ -10,7 +10,7 @@ const js = stripTypeScriptTypes(source
   .replace(/^export /gm, "")
   .replace(/const core = .*;/, "const core = async () => fakeCapacitor;")
   .replace(/const plugin = .*;/, "const plugin = async () => fakePush;"))
-  + "\n({enablePush, disablePush, getPushUiState})";
+  + "\n({enablePush, disablePush, getPushUiState, releaseThisDeviceBeforeSignOut})";
 
 function mount({store = new Map(), upsertCodes = [], register = null, permission = "granted"} = {}) {
   const events = new Map(), changes = [], filters = [], log = { requests: 0, writes: 0 };
@@ -44,6 +44,7 @@ function mount({store = new Map(), upsertCodes = [], register = null, permission
           }};
         },
         update(row) { changes.push(row); return write; },
+        delete() { changes.push({release:true}); return write; },
         eq(key,value) { filters.push([key,value]); return write; },
         abortSignal: async () => ({error:null}),
       };
@@ -96,4 +97,16 @@ test("iOS denial never triggers a second permission prompt or token writes", asy
   const h=mount({permission:"denied"});
   assert.equal(await h.enablePush(250),"denied");
   assert.deepEqual(h.log,{requests:0,writes:0});
+});
+
+test("sign-out releases only this device and never guesses a legacy token", async () => {
+  const h = mount();
+  await h.enablePush(250);
+  await h.releaseThisDeviceBeforeSignOut();
+  assert.deepEqual(h.filters,[["user_id","account"],["token","test-install"]]);
+  assert.equal(h.changes.at(-1).release,true);
+  assert.equal(h.store.has("pf_push_install_token:account"),false);
+  const legacy=mount();
+  await legacy.releaseThisDeviceBeforeSignOut();
+  assert.deepEqual(legacy.filters,[]);
 });
