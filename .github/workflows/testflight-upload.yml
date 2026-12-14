@@ -94,7 +94,7 @@ jobs:
               throw Error('Tester approval configuration invalid');
             const distribution = process.env.QA_DISTRIBUTION_MODE;
             if(!['internal','external-preparation'].includes(distribution)) throw Error('Distribution mode invalid');
-            if(distribution==='internal' && approved.length!==2) throw Error('Two approved tester entries are required for internal upload');
+            if(distribution==='internal' && approved.length!==1) throw Error('Exactly one approved owner is required for internal upload');
             const expected = new Set(approved);
             const app=await get('/v1/apps/6757282653?fields%5Bapps%5D=bundleId');
             if(app.data?.attributes?.bundleId!=='com.frankcontact89.prayerandfiremobile') throw Error('Existing app record mismatch');
@@ -125,18 +125,18 @@ jobs:
               return;
             }
             const internal=groups.data.filter(row=>row.attributes.isInternalGroup===true);
-            if(groups.links?.next || internal.length!==1 || internal[0].attributes.publicLinkEnabled!==false)
+            if(groups.links?.next || internal.length!==1 || internal[0].attributes.name?.normalize('NFC')!=='Team (Expo)' || internal[0].attributes.publicLinkEnabled!==false)
               throw Error('Expected exactly one private internal group');
             // Without this on the existing group, upload alone does not distribute the build.
             if(internal[0].attributes.hasAccessToAllBuilds!==true)
               throw Error('Existing group does not automatically receive new internal builds');
             const members=await roster(internal[0]);
-            if(members.links?.next || members.data.length!==2) throw Error('Expected exactly two approved internal testers');
+            if(members.links?.next || members.data.length!==1) throw Error('Expected exactly one approved internal tester');
             for(const row of members.data) {
               if(!expected.delete(digest(row.attributes))) throw Error('Existing internal testers did not match the approved accounts');
             }
             if(expected.size!==0) throw Error('Existing internal testers did not match the approved accounts');
-            console.log('Verified private internal audience: two approved testers with accepted access.');
+            console.log('Verified private internal audience: one approved owner with accepted access.');
           })().catch(e=>{console.error(e.message);process.exitCode=1;});
           JS
 
@@ -754,7 +754,7 @@ jobs:
               throw Error('Tester approval configuration invalid');
             const distribution = process.env.QA_DISTRIBUTION_MODE;
             if(!['internal','external-preparation'].includes(distribution)) throw Error('Distribution mode invalid');
-            if(distribution==='internal' && approved.length!==2) throw Error('Two approved tester entries are required for internal upload');
+            if(distribution==='internal' && approved.length!==1) throw Error('Exactly one approved owner is required for internal upload');
             const expected = new Set(approved);
             const app=await get('/v1/apps/6757282653?fields%5Bapps%5D=bundleId');
             if(app.data?.attributes?.bundleId!=='com.frankcontact89.prayerandfiremobile') throw Error('Existing app record mismatch');
@@ -785,18 +785,18 @@ jobs:
               return;
             }
             const internal=groups.data.filter(row=>row.attributes.isInternalGroup===true);
-            if(groups.links?.next || internal.length!==1 || internal[0].attributes.publicLinkEnabled!==false)
+            if(groups.links?.next || internal.length!==1 || internal[0].attributes.name?.normalize('NFC')!=='Team (Expo)' || internal[0].attributes.publicLinkEnabled!==false)
               throw Error('Expected exactly one private internal group');
             // Without this on the existing group, upload alone does not distribute the build.
             if(internal[0].attributes.hasAccessToAllBuilds!==true)
               throw Error('Existing group does not automatically receive new internal builds');
             const members=await roster(internal[0]);
-            if(members.links?.next || members.data.length!==2) throw Error('Expected exactly two approved internal testers');
+            if(members.links?.next || members.data.length!==1) throw Error('Expected exactly one approved internal tester');
             for(const row of members.data) {
               if(!expected.delete(digest(row.attributes))) throw Error('Existing internal testers did not match the approved accounts');
             }
             if(expected.size!==0) throw Error('Existing internal testers did not match the approved accounts');
-            console.log('Verified private internal audience: two approved testers with accepted access.');
+            console.log('Verified private internal audience: one approved owner with accepted access.');
           })().catch(e=>{console.error(e.message);process.exitCode=1;});
           JS
 
