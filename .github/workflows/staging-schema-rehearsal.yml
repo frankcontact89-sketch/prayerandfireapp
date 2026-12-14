@@ -27,7 +27,15 @@ jobs:
           mkdir -m 700 -p "$wd/supabase/migrations"
           trap 'supabase --workdir "$wd" stop --no-backup >/dev/null 2>&1 || true' EXIT
           printf '%s\n' 'project_id = "prayer-fire-staging-rehearsal"' '[auth]' 'enable_signup = false' '[db.seed]' 'enabled = false' > "$wd/supabase/config.toml"
-          cp supabase/migrations/*.sql "$wd/supabase/migrations/"
+          # The checked-in pre-release Community prototypes and the later canonical
+          # Community baseline create the same tables. Keep the baseline and its
+          # subsequent policies; do not copy any of the three older alternatives.
+          for src in supabase/migrations/*.sql; do
+            case "${src##*/}" in
+              20260813011000_prayer_fire_community.sql|20260813030000_community_chat.sql|20260813031500_community_messaging.sql) continue ;;
+            esac
+            cp "$src" "$wd/supabase/migrations/"
+          done
           if ! supabase --workdir "$wd" start -x studio,imgproxy >"$wd/start.log" 2>&1; then
             python -c 'import re,sys; t=open(sys.argv[1]).read(); print("Failed at:",next(iter(re.findall(r"(?i)applying migration ([a-z0-9_.-]+)",t)[-1:]),"startup")); print("SQLSTATE:",next(iter(re.findall(r"SQLSTATE ([0-9A-Z]{5})",t)[-1:]),"unknown"))' "$wd/start.log"
             exit 1
