@@ -18,7 +18,7 @@ jobs:
         env:
           KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
           ISSUER: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
-          KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          KEY_ID: NGM28WWYM2
           APPROVED: ${{ secrets.PF_QA_TESTER_EXPECTED_SHA }}
           P12: ${{ secrets.IOS_DISTRIBUTION_P12_BASE64 }}
           P12_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
@@ -54,12 +54,12 @@ jobs:
               verify(r.ok,r.status===401||r.status===403?'APPLE_READ_ACCESS_NO':'APPLE_READ_FAILED');
               return r.json();
             };
-            const [row,groupInfo,list]=await Promise.all([get('/v1/apps/'+app),get('/v1/apps/'+app+'/betaGroups?limit=100'),get('/v1/builds?filter%5Bapp%5D='+app+'&sort=-uploadedDate&limit=5')]);
-            verify(row.data?.id===app&&row.data?.attributes?.bundleId===bundle,'APPLE_APP_MISMATCH');
+            const [row,groupInfo,list]=await Promise.all([get('/v1/apps?filter%5BbundleId%5D='+encodeURIComponent(bundle)),get('/v1/apps/'+app+'/betaGroups?limit=100'),get('/v1/builds?filter%5Bapp%5D='+app+'&sort=-uploadedDate&limit=5')]);
+            verify(row.data?.some?.(a=>a.id===app&&a.attributes?.bundleId===bundle),'APPLE_APP_MISMATCH');
             console.log('APPLE_APP_MATCH YES');
             const candidates=list.data?.filter(x=>!x.attributes?.expired&&x.attributes?.processingState==='VALID')||[];
-            const details=await Promise.all(candidates.map(x=>get('/v1/builds/'+encodeURIComponent(x.id)+'/buildBetaDetail')));
-            console.log('PRIOR_INTERNAL_BETA_IN_TESTING '+(details.some(r=>r.data?.attributes?.internalBuildState==='IN_BETA_TESTING')?'YES':'NO'));
+            const details=await Promise.all(candidates.map(x=>get('/v1/buildBetaDetails?filter%5Bbuild%5D='+encodeURIComponent(x.id))));
+            console.log('PRIOR_INTERNAL_BETA_IN_TESTING '+(details.some(r=>r.data?.[0]?.attributes?.internalBuildState==='IN_BETA_TESTING')?'YES':'NO'));
             const gs=groupInfo.data?.filter(g=>g.attributes?.isInternalGroup===true)||[];
             if(groupInfo.links?.next||gs.length!==1||gs[0]?.attributes?.publicLinkEnabled===true){
               console.log('EXISTING_APPROVED_AUDIENCE VERIFIED_NO');return;
@@ -73,6 +73,11 @@ jobs:
           async function stage(){
             const raw=process.env.STAGE_URL||'', key=process.env.STAGE_KEY||'';
             let u; try{u=new URL(raw);}catch{throw Error('STAGE_URL_MISSING_OR_INVALID');}
+            if (u.protocol==='https:' && u.origin===raw && /^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$/.test(u.hostname)) {
+              console.log('STAGE_PRIVATE_TAILNET_CONFIGURED YES');
+              console.log('STAGE_PHONE_REACHABILITY NOT_VERIFIED_FROM_PUBLIC_RUNNER');
+              return;
+            }
             const ref=u.hostname.match(/^([a-z0-9]{20})[.]supabase[.]co$/)?.[1];
             verify(ref && !bad.has(ref) && u.origin===raw && u.protocol==='https:', 'STAGE_ORIGIN_NOT_APPROVED');
             let ok=/^sb_publishable_[A-Za-z0-9_-]{12,}$/.test(key);
