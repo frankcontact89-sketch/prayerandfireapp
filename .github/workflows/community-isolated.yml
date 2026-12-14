@@ -23,6 +23,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          echo "Free bytes before stack: $(df -PB1 "$RUNNER_TEMP" | awk 'NR==2{print $4}')"
           dir="$RUNNER_TEMP/community-stack"
           mkdir -p "$dir/supabase"
           printf 'project_id = "prayer-fire-ci"\n' >"$dir/supabase/config.toml"
@@ -39,6 +40,10 @@ jobs:
             python -c 'import re,sys; txt=open(sys.argv[1]).read(); print("Start/migration failed; last migration:",next(iter(re.findall(r"(?i)applying migration ([a-z0-9_.-]+)",txt)[-1:]),"unknown"),"SQLSTATE:",next(iter(re.findall(r"SQLSTATE ([0-9A-Z]{5})",txt)[-1:]),"unknown"))' "$RUNNER_TEMP/stack-start.log"
             exit 1
           fi
+      - name: Measure footprint of the reduced isolated stack
+        run: |
+          echo "Free bytes after stack: $(df -PB1 "$RUNNER_TEMP" | awk 'NR==2{print $4}')"
+          docker system df
       - name: Verify real Auth and RLS through local HTTP
         shell: bash
         run: |
