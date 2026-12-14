@@ -1,0 +1,73 @@
+name: Test private staging gateway
+on:
+  push:
+    branches: [qa/staging-codespaces]
+    paths: ['ops/staging/Caddyfile','.github/workflows/staging-gateway.yml']
+permissions:
+  contents: read
+jobs:
+  gateway:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify gateway matches intended identities, requests and paths
+        env:
+          PF_ALLOWED_LOGIN: fixture@example.invalid
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get -qq install -y --no-install-recommends caddy >/dev/null
+          caddy validate --config ops/staging/Caddyfile --adapter caddyfile
+          mock="$RUNNER_TEMP/mock.py"
+          cat >"$mock" <<'PY'
+          from http.server import BaseHTTPRequestHandler, HTTPServer
+          class Mock(BaseHTTPRequestHandler):
+              def log_message(self, *args): pass
+              def do_GET(self):
+                  if 'Tailscale-User-Login' in self.headers:
+                      self.send_response(400)
+                  else:
+                      self.send_response(209)
+                  self.end_headers()
+              do_POST = do_GET
+          HTTPServer(('127.0.0.1', 18000), Mock).serve_forever()
+          PY
+          python3 "$mock" &
+          mock_pid=$!
+          caddy run --config ops/staging/Caddyfile --adapter caddyfile >"$RUNNER_TEMP/qa-gateway.log" 2>&1 &
+          gateway_pid=$!
+          trap 'kill "$gateway_pid" "$mock_pid" 2>/dev/null || true' EXIT
+          for i in 1 2 3 4 5; do
+            if curl --max-time 1 -s -o /dev/null http://127.0.0.1:18960/healthz; then break; fi
+            sleep 1
+          done
+          check() {
+            expected="$1"
+            method="$2"
+            path="$3"
+            shift 3
+            actual=$(curl --max-time 4 -sS -o /dev/null -w '%{http_code}' -X "$method" "$@" "http://127.0.0.1:18960$path")
+            if [ "$actual" != "$expected" ]; then
+              printf '%s %s: expected %s, got %s\n' "$method" "$path" "$expected" "$actual"
+              exit 1
+            fi
+          }
+          qa=(-H 'Tailscale-User-Login: fixture@example.invalid')
+          check 404 GET /healthz
+          check 404 GET /healthz -H 'Tailscale-User-Login: outsider@example.invalid'
+          check 200 GET /healthz "${qa[@]}"
+          check 209 POST '/auth/v1/token?grant_type=password' "${qa[@]}"
+          check 209 POST '/auth/v1/token?grant_type=refresh_token' "${qa[@]}"
+          check 404 POST '/auth/v1/token?grant_type=anonymous' "${qa[@]}"
+          check 404 POST /auth/v1/signup "${qa[@]}"
+          check 404 GET /auth/v1/admin/users "${qa[@]}"
+          check 209 GET /rest/v1/community_direct_messages "${qa[@]}"
+          check 209 GET /realtime/v1/websocket "${qa[@]}"
+          check 209 POST /functions/v1/community-push "${qa[@]}"
+          check 404 POST /functions/v1/delete-account "${qa[@]}"
+          check 404 GET /pg/ "${qa[@]}"
+          check 404 GET /storage/v1/bucket "${qa[@]}"
+          echo 'Private gateway allows intended routes and strips peer identity upstream.'
