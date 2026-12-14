@@ -7,7 +7,7 @@ import type { Words } from "./i18n";
 import { COUNTRY_CODES, DEFAULT_COUNTRY_CODE, toE164 } from "@/lib/phone";
 
 const db: any = supabase;
-const PUBLIC_COMMUNITY_URL = "https://prayerandfire.app/community";
+const PUBLIC_COMMUNITY_URL = import.meta.env.VITE_PF_ISOLATED_STAGE === "1" ? `${import.meta.env.VITE_SUPABASE_URL}/community` : "https://prayerandfire.app/community";
 
 type P = { id: string; name: string; avatar?: string | null; role?: string };
 type Invite = { id: string; email: string; full_name: string | null };

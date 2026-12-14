@@ -9,14 +9,15 @@ import type { AcademyAccess } from "./abbaAcademy";
 // The only permitted destination is the ministry-websites Supabase Edge Function.
 // This prevents build-time variables from redirecting Prayer & Fire credentials
 // to a third-party host. Deploy and audit the function before enabling it.
-const ACADEMY_BRIDGE_HOST = "yecywtxbuhfukergbwfc.supabase.co";
-const ACADEMY_BRIDGE_PATH = import.meta.env.VITE_SUPABASE_URL === "https://xikmhnulxksadgvzajdk.supabase.co"
+const IS_TEST_STAGE = import.meta.env.VITE_PF_ISOLATED_STAGE === "1";
+const ACADEMY_BRIDGE_HOST = IS_TEST_STAGE ? "" : "yecywtxbuhfukergbwfc.supabase.co";
+const ACADEMY_BRIDGE_PATH = IS_TEST_STAGE ? "" : import.meta.env.VITE_SUPABASE_URL === "https://xikmhnulxksadgvzajdk.supabase.co"
   ? "/functions/v1/abba-mobile-bridge-independent"
   : "/functions/v1/abba-mobile-bridge";
 const ACADEMY_BRIDGE_URL = `https://${ACADEMY_BRIDGE_HOST}${ACADEMY_BRIDGE_PATH}`;
 
 export function getTrustedAcademyBridgeUrl(raw: string | undefined): URL | null {
-  if (!raw) return null;
+  if (IS_TEST_STAGE || !raw) return null;
   try {
     const url = new URL(raw);
     if (url.protocol !== "https:" || url.username || url.password || url.hash ||
@@ -226,7 +227,7 @@ export async function getAcademyLessonContent(lessonId: string, signal?: AbortSi
       if (typeof raw !== "string") return false;
       try {
         const parsed = new URL(raw);
-        return parsed.protocol === "https:" && parsed.hostname === "yecywtxbuhfukergbwfc.supabase.co" &&
+        return parsed.protocol === "https:" && parsed.hostname === ACADEMY_BRIDGE_HOST &&
           parsed.pathname.startsWith("/storage/v1/object/sign/abba-course-files/");
       } catch { return false; }
     };

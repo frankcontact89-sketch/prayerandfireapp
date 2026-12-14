@@ -12,7 +12,7 @@ type AppDatabase = Database & {
   public: { Tables: { prayer_app_products: Database["public"]["Tables"]["products"] } };
 };
 
-export const prayerProductsTable = SUPABASE_URL === "https://xikmhnulxksadgvzajdk.supabase.co"
+export const prayerProductsTable = import.meta.env.VITE_PF_ISOLATED_STAGE === "1" ? "products" : SUPABASE_URL === "https://xikmhnulxksadgvzajdk.supabase.co"
   ? "prayer_app_products" : "products";
 
 export const supabase = createClient<AppDatabase>(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {

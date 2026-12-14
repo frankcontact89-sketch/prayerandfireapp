@@ -2,23 +2,12 @@ name: TestFlight Upload
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - improve/community-ui-review-2026-10-27
-      - release/independent-testflight
-      - improve/prayer-room-128001
-    paths:
-      # Retry signing after removing the global distribution identity override that conflicted with automatic signing.
-      - '.github/workflows/testflight-upload.yml'
-      - '.env.production'
-      - 'src/**'
-      - 'public/**'
-      - 'ios/**'
-      - 'capacitor.config.*'
-      - 'package.json'
-      - 'package-lock.json'
-      - 'vite.config.*'
-      - 'tsconfig*.json'
+    inputs:
+      staging_ready:
+        description: Confirm isolated HTTPS staging and approved internal tester group verified
+        type: boolean
+        required: true
+        default: false
 
 permissions:
   contents: read
@@ -32,7 +21,7 @@ jobs:
   # Validate required signing inputs on a Linux runner before allocating macOS.
   # This prevents expensive builds from failing late due to missing GitHub secrets.
   signing-preflight:
-    if: github.event_name == 'workflow_dispatch' || github.ref_name != 'improve/prayer-room-128001' || contains(github.event.head_commit.message, '[testflight]')
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/release/iphone-staging-testflight' && inputs.staging_ready }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -246,9 +235,26 @@ jobs:
           # Verify that Capacitor plugins are installed and compatible before the web/iOS build.
           npm ls @capacitor/core @capacitor/ios @capacitor/camera @capacitor/push-notifications @capacitor/share --depth=0
 
-      - name: Build Vite web application
+      - name: Build Vite web application for isolated staging
+        env:
+          VITE_PF_ISOLATED_STAGE: "1"
+          VITE_SUPABASE_URL: ${{ vars.PF_STAGING_SUPABASE_URL }}
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.PF_STAGING_SUPABASE_PUBLISHABLE_KEY }}
         run: |
           set -euo pipefail
+          node <<'JS'
+          const url = process.env.VITE_SUPABASE_URL;
+          const key = process.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+          const fail = () => { throw Error('Missing or unsafe staging configuration'); };
+          let parsed;
+          try { parsed = new URL(url); } catch { fail(); }
+          if (url !== parsed.origin || parsed.protocol !== 'https:' || parsed.hostname.endsWith('.localhost') || parsed.hostname === 'localhost' || parsed.hostname.includes('xikmhnulxksadgvzajdk')) fail();
+          if (!key?.startsWith('sb_publishable_')) {
+            let role;
+            try { role = JSON.parse(Buffer.from(key.split('.')[1], 'base64url')).role; } catch { fail(); }
+            if (role !== 'anon') fail();
+          }
+          JS
           npm run build 2>&1 | tee "$RUNNER_TEMP/testflight-diagnostics/vite-build.log"
           test -s dist/prayer-fire-official-logo.webp || { echo "::error::Official logo missing from built web assets"; exit 1; }
 
@@ -442,6 +448,8 @@ jobs:
 
       - name: Create automatic App Store export options
         run: |
+          xcodebuild -help > "$RUNNER_TEMP/xcode-export-help.log" 2>&1 || true
+          grep -q testFlightInternalTestingOnly "$RUNNER_TEMP/xcode-export-help.log" || { echo "Internal-only export flag unavailable"; exit 1; }
           cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -449,6 +457,8 @@ jobs:
           <dict>
             <key>method</key>
             <string>app-store-connect</string>
+            <key>testFlightInternalTestingOnly</key>
+            <true/>
             <key>destination</key>
             <string>export</string>
             <key>signingStyle</key>
@@ -516,6 +526,29 @@ jobs:
           fi
           echo "Apple validation succeeded"
 
+      - name: Verify signed IPA is isolated and ready for internal TestFlight
+        env:
+          STAGE_URL: ${{ vars.PF_STAGING_SUPABASE_URL }}
+        run: |
+          set -euo pipefail
+          IPA_DIR="$(mktemp -d)"
+          trap 'rm -rf "$IPA_DIR"' EXIT
+          unzip -q "$IPA_PATH" -d "$IPA_DIR"
+          set -- "$IPA_DIR"/Payload/*.app
+          test "$#" -eq 1 && test -d "$1/public"
+          APP="$1"
+          codesign --verify --strict "$APP"
+          codesign -d --entitlements - "$APP" > "$IPA_DIR/entitlements.plist"
+          security cms -D -i "$APP/embedded.mobileprovision" > "$IPA_DIR/profile.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :aps-environment' "$IPA_DIR/entitlements.plist")" = production
+          test "$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:aps-environment' "$IPA_DIR/profile.plist")" = production
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")" = com.frankcontact89.prayerandfiremobile
+          /usr/libexec/PlistBuddy -c 'Print :testFlightInternalTestingOnly' "$RUNNER_TEMP/ExportOptions.plist" | grep -qx true
+          grep -RqF -- "$STAGE_URL" "$APP/public"
+          if grep -RqiE -- 'xikmhnulxksadgvzajdk|yecywtxbuhfukergbwfc' "$APP/public"; then
+            echo "::error::Production API identifier found in packaged web assets."
+            exit 1
+          fi
       - name: Upload to TestFlight
         env:
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
