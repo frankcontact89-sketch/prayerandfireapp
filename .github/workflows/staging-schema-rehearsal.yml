@@ -33,6 +33,9 @@ jobs:
           for src in supabase/migrations/*.sql; do
             case "${src##*/}" in
               20260813011000_prayer_fire_community.sql|20260813030000_community_chat.sql|20260813031500_community_messaging.sql) continue ;;
+              # Branding writes require the separate pre-existing admin directory.
+              # Keep the default bundled branding; do not emulate admin privileges in QA.
+              20261028130000_admin_branding.sql) continue ;;
             esac
             cp "$src" "$wd/supabase/migrations/"
           done
