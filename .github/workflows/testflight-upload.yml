@@ -230,7 +230,9 @@ jobs:
         run: |
           set -euo pipefail
           test -f src/components/community/prayerCaptureSender.ts
-          node --test tests/prayer-capture-sender.test.mjs
+          audio_tests=(tests/prayer-capture-sender.test.mjs)
+          if [ -f tests/prayer-peer-recovery.test.mjs ]; then audio_tests+=(tests/prayer-peer-recovery.test.mjs); fi
+          node --experimental-strip-types --test "${audio_tests[@]}"
           grep -Fq 'if (import.meta.env.VITE_PF_ISOLATED_STAGE === "1") return false;' src/lib/push.ts
 
       - name: Install dependencies and build web app
