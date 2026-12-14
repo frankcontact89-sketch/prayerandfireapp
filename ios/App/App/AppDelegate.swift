@@ -58,6 +58,7 @@ class PrayerAudioRoutePlugin: CAPPlugin, CAPBridgedPlugin, CXProviderDelegate, C
     let jsName = "PrayerAudioRoute"
     let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "prepare", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "openNotificationSettings", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "routes", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "select", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "reset", returnType: CAPPluginReturnPromise),
@@ -157,6 +158,13 @@ class PrayerAudioRoutePlugin: CAPPlugin, CAPBridgedPlugin, CXProviderDelegate, C
         provider.reportOutgoingCall(with: action.callUUID, connectedAt: Date())
     }
 
+    func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) {
+        // WKWebView may have tried to play a remote track before CallKit
+        // activated output. Let the web bridge retry without touching mute.
+        guard systemCallID != nil else { return }
+        notifyListeners("systemAudioActivated", data: [:])
+    }
+
     func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
         guard action.callUUID == systemCallID else { action.fail(); return }
         finishSystemCall()
@@ -222,6 +230,21 @@ class PrayerAudioRoutePlugin: CAPPlugin, CAPBridgedPlugin, CXProviderDelegate, C
         try audio.setActive(true)
     }
 
+    @objc func openNotificationSettings(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            let destination: String
+            if #available(iOS 16.0, *) {
+                destination = UIApplication.openNotificationSettingsURLString
+            } else {
+                destination = UIApplication.openSettingsURLString
+            }
+            guard let url = URL(string: destination) else { call.resolve(["opened": false]); return }
+            UIApplication.shared.open(url, options: [:]) { opened in
+                call.resolve(["opened": opened])
+            }
+        }
+    }
+
     @objc func prepare(_ call: CAPPluginCall) {
         do {
             try activateVoiceAudio()
@@ -264,7 +287,16 @@ class PrayerAudioRoutePlugin: CAPPlugin, CAPBridgedPlugin, CXProviderDelegate, C
                     audio.currentRoute.inputs.contains(where: { $0.uid == selectedRoute }) {
             selection = selectedRoute
         }
-        call.resolve(["selected": selection, "options": options])
+        let currentOutput = outputs.first.map { output -> String in
+            switch output.portType {
+            case .builtInReceiver: return "receiver"
+            case .builtInSpeaker: return "speaker"
+            case .bluetoothHFP, .bluetoothA2DP, .bluetoothLE: return "bluetooth"
+            case .headphones, .headsetMic: return "headphones"
+            default: return "other"
+            }
+        } ?? "none"
+        call.resolve(["selected": selection, "options": options, "currentOutput": currentOutput])
     }
 
     @objc func select(_ call: CAPPluginCall) {

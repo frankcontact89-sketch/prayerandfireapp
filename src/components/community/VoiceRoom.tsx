@@ -90,6 +90,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
   const connecting = useRef(false);
   const generation = useRef(0);
   const [audioBlocked, setAudioBlocked] = useState(false);
+  const [micControlError, setMicControlError] = useState(false);
   const [peerStates, setPeerStates] = useState<Record<string, "connecting" | "ready" | "failed">>({});
   const handRef = useRef(false);
   const reconnectAttempts = useRef(0);
@@ -304,7 +305,14 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
     const markFailed = (reason: unknown) => {
       if (peers.current.get(id) !== pc) return;
       void audioTransportStats(pc).then(stats => {
-        console.warn("[voice-room] peer transport failed", { reason, ...stats });
+        const playback = audioNodes.current.get(id);
+        const local = stream.current?.getAudioTracks()[0];
+        console.warn("[voice-room] peer transport failed", {
+          reason, ...stats, microphoneLive: local?.readyState === "live",
+          microphoneEnabled: local?.enabled ?? false, microphoneSourceMuted: local?.muted ?? null,
+          negotiatedAudio: pc.getTransceivers().find(tx => tx.receiver.track.kind === "audio")?.currentDirection,
+          playback: playback ? { paused: playback.paused, muted: playback.muted, readyState: playback.readyState } : null,
+        });
       }).catch(() => console.warn("[voice-room] peer transport failed", { reason, ice: pc.iceConnectionState }));
       setPeerState(id, "failed");
     };
@@ -494,6 +502,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
       setConnected(false);
       setParticipants([]);
       setAudioBlocked(false);
+      setMicControlError(false);
       mutedRef.current = true;
       setMuted(true);
       setHand(false);
@@ -746,9 +755,15 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
   };
 
   const resumeRemoteAudio = useCallback(async () => {
-    const elements = [...audioNodes.current.values()];
-    const outcomes = await Promise.allSettled(elements.map(element => element.play()));
-    setAudioBlocked(outcomes.some(result => result.status === "rejected"));
+    const session = generation.current;
+    const entries = [...audioNodes.current];
+    const outcomes = await Promise.allSettled(entries.map(([, element]) => element.play()));
+    if (session !== generation.current) return;
+    setAudioBlocked(current => {
+      // Tracks may be replaced while play() is pending; ignore obsolete results.
+      if (entries.length !== audioNodes.current.size || entries.some(([id, el]) => audioNodes.current.get(id) !== el)) return current;
+      return outcomes.some(result => result.status === "rejected");
+    });
   }, []);
 
   const systemCall = useRef<string>();
@@ -759,6 +774,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
     tracks.forEach(track => { track.enabled = !next; });
     mutedRef.current = next;
     setMuted(next);
+    setMicControlError(false);
     void publishPresence();
     return true;
   }, [publishPresence]);
@@ -802,8 +818,16 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
     if (!connected || document.visibilityState !== "visible") return;
     const next = !mutedRef.current;
     const id = systemCall.current;
-    if (id) void prayerAudioRoute.requestSystemMute({ id, muted: next }).catch(() => setAudioBlocked(true));
-    else if (!applyMute(next)) {
+    if (id) {
+      // A mute tap must disable capture immediately, even if CallKit rejects it.
+      // Unmuting still requires a successful action through the system bridge.
+      if (next) applyMute(true);
+      else setMicControlError(false);
+      const session = generation.current;
+      void prayerAudioRoute.requestSystemMute({ id, muted: next }).catch(() => {
+        if (generation.current === session && systemCall.current === id) setMicControlError(true);
+      });
+    } else if (!applyMute(next)) {
       setStatus(t("The microphone stopped. Retry the connection.", "El micrófono se detuvo. Reintenta la conexión.", "O microfone parou. Tente reconectar."));
       setFailed(true);
       return;
@@ -819,7 +843,12 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
   useEffect(() => {
     if (!nativePrayerAudio || !connected) return;
     refreshRoutes();
-    const route = prayerAudioRoute.addListener("routeChanged", refreshRoutes);
+    const recoverPlayback = () => {
+      refreshRoutes();
+      void resumeRemoteAudio();
+    };
+    const route = prayerAudioRoute.addListener("routeChanged", recoverPlayback);
+    const activation = prayerAudioRoute.addListener("systemAudioActivated", recoverPlayback);
     const interruption = prayerAudioRoute.addListener("interrupted", ({ ended }) => {
       if (ended) {
         void prayerAudioRoute.prepare().then(() => {
@@ -835,6 +864,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
     });
     return () => {
       void route.then(listener => listener.remove()).catch(() => {});
+      void activation.then(listener => listener.remove()).catch(() => {});
       void interruption.then(listener => listener.remove()).catch(() => {});
       void prayerAudioRoute.reset().catch(() => {});
     };
@@ -938,11 +968,14 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
           </div>
         )}
         {connected && audioStatus && <p className="mt-2 text-center text-sm text-muted-foreground" role={failed || peerFailed ? "alert" : "status"}>{audioStatus}</p>}
-        {audioBlocked && <button type="button" className="mt-2 rounded-lg bg-secondary p-2 text-sm"
+        {audioBlocked && <button type="button" className="mt-2 rounded-lg bg-secondary p-2 text-sm text-foreground"
           onClick={() => { void audioContext.current?.resume().catch(() => {}); void resumeRemoteAudio(); }}>
           {t("Enable audio", "Activar audio", "Ativar áudio")}
         </button>}
-        {(failed || peerFailed) && <button type="button" className="mt-2 rounded-lg bg-secondary p-2 text-sm" onClick={() => setAttempt(n => n + 1)}>{labels.retry}</button>}
+        {micControlError && <p role="alert" className="mt-2 text-center text-sm text-destructive">{muted
+          ? t("Microphone is off. Tap the microphone to retry.", "El micrófono está apagado. Tócalo para reintentar.", "O microfone está desligado. Toque para tentar novamente.")
+          : t("Could not update the iPhone call controls.", "No se pudieron actualizar los controles de llamada del iPhone.", "Não foi possível atualizar os controles de chamada do iPhone.")}</p>}
+        {(failed || peerFailed) && <button type="button" className="mt-2 rounded-lg bg-secondary p-2 text-sm text-foreground" onClick={() => setAttempt(n => n + 1)}>{labels.retry}</button>}
         <div className={`min-h-0 flex-1 overflow-y-auto overscroll-contain pb-4 ${hand ? "pt-16" : "pt-5"}`}>
           <div className="mx-auto flex max-w-lg flex-wrap justify-center gap-y-4">
             {participants.map(person => {
@@ -1071,8 +1104,14 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
               {extraReactions ? t("Back", "Volver", "Voltar") : t("More emojis", "Más emojis", "Mais emojis")}
             </button>
           </div>}
-          {menu === "route" && <div className="absolute bottom-full left-1/2 z-10 mb-2 w-60 -translate-x-1/2 rounded-2xl border border-border bg-popover p-2 text-sm shadow-lg">
+          {menu === "route" && <div className="absolute bottom-full left-1/2 z-10 mb-2 w-60 -translate-x-1/2 rounded-2xl border border-border bg-popover p-2 text-sm text-popover-foreground shadow-lg">
             <p className="px-2 py-1 font-semibold">{t("Audio output", "Salida de audio", "Saída de áudio")}</p>
+            {routes?.currentOutput && routes.currentOutput !== "none" && <p className="px-2 pb-1 text-xs text-muted-foreground" role="status">
+              {t("Playing through:", "Sonido por:", "Som pelo:")} {routes.currentOutput === "receiver" ? "iPhone"
+                : routes.currentOutput === "speaker" ? t("Speaker", "Altavoz", "Alto-falante")
+                : routes.currentOutput === "headphones" ? t("Headphones", "Auriculares", "Fones de ouvido")
+                : routes.currentOutput === "bluetooth" ? "Bluetooth" : t("System audio", "Audio del sistema", "Áudio do sistema")}
+            </p>}
             {routes?.options.map(route => {
               const Icon = route.kind === "automatic" ? Settings2 : route.kind === "phone" ? Smartphone : route.kind === "bluetooth" ? Bluetooth : route.kind === "headphones" ? Headphones : Volume2;
               const title = route.kind === "automatic" ? t("Automatic", "Automática", "Automática")

@@ -8,19 +8,20 @@ export function useContactSearch(query: string, enabled: boolean) {
   useEffect(() => {
     let active = true;
     const term = query.trim();
+    const controller = new AbortController();
     setPeople([]);
     setFailed(false);
     if (!enabled || term.length < 2) { setLoading(false); return; }
     setLoading(true);
     const timer = window.setTimeout(() => {
-      void supabase.rpc("community_find_contacts", { _query: term }).then(({ data, error }) => {
+      void supabase.rpc("community_find_contacts", { _query: term }).abortSignal(controller.signal).then(({ data, error }) => {
         if (!active) return;
         setPeople(data ?? []);
         setFailed(!!error);
         setLoading(false);
       });
     }, 400);
-    return () => { active = false; window.clearTimeout(timer); };
+    return () => { active = false; controller.abort(); window.clearTimeout(timer); };
   }, [query, enabled]);
   return { people, loading, failed };
 }

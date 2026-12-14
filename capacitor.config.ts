@@ -30,7 +30,7 @@ const config: CapacitorConfig = {
       iosImagePickerPresentationStyle: 'fullscreen',
     },
     PushNotifications: {
-      presentationOptions: ['badge', 'sound', 'alert'],
+      presentationOptions: ['badge', 'sound', 'banner', 'list'],
     },
   },
 };

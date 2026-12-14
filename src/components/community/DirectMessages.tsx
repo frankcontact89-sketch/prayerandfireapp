@@ -50,9 +50,15 @@ export default function DirectMessages({ otherId, userId, name, language, onClos
     if (isBlockedContent(body)) { setSendError(true); return; }
     setSending(true);
     try {
-      const { error } = await supabase.from("community_direct_messages").insert({ recipient_id: otherId, body });
+      const { data, error } = await supabase.from("community_direct_messages").insert({ recipient_id: otherId, body }).select("id").single();
       setSendError(!!error);
-      if (!error) { setDraft(""); await load(); }
+      if (!error) {
+        setDraft("");
+        if (data?.id) void supabase.functions.invoke("community-push", {
+          body: { kind: "direct_message", message_id: data.id },
+        }).catch(() => {});
+        await load();
+      }
     } catch { setSendError(true); }
     finally { setSending(false); }
   };

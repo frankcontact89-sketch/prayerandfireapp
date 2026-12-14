@@ -13,7 +13,8 @@ export type PushStatus = "unsupported" | "granted" | "denied" | "error";
 export type PushPermission = "granted" | "denied" | "prompt" | "unsupported" | "error";
 
 let listenersReady = false;
-let currentToken: string | null = null;
+const installTokenKey = (uid: string) => `pf_push_install_token:${uid}`;
+let pendingOperation: Promise<void> | null = null;
 
 type RegistrationWaiter = {
   resolve: (token: string) => void;
@@ -75,21 +76,25 @@ export async function getPushUiState(): Promise<{
   const supported = await pushSupported();
   if (!supported) return { supported: false, permission: "unsupported", enabled: false };
   const permission = await getPushPermission();
-  return {
-    supported: true,
-    permission,
-    enabled: permission === "granted" && pushPreferred(),
-  };
+  if (permission !== "granted" || !pushPreferred()) return { supported, permission, enabled: false };
+  const { data: {session} } = await supabase.auth.getSession();
+  const uid = session?.user.id;
+  const token = uid && localStorage.getItem(installTokenKey(uid));
+  if (!uid || !token) return {supported,permission,enabled:false};
+  const {data, error} = await db.from("user_push_tokens").select("enabled")
+    .eq("user_id",uid).eq("token",token).maybeSingle();
+  if(error) throw new Error("push_status_unavailable");
+  return {supported,permission,enabled:data?.enabled === true};
 }
 
 export async function openNotificationSettings(): Promise<boolean> {
   try {
     const Capacitor = await core();
     if (!Capacitor.isNativePlatform()) return false;
-    // iOS routes this scheme to the current app's Settings page.
     if (Capacitor.getPlatform() === "ios") {
-      window.location.href = "app-settings:";
-      return true;
+      const { registerPlugin } = await import("@capacitor/core");
+      const bridge = registerPlugin<{openNotificationSettings(): Promise<{opened: boolean}>}>("PrayerAudioRoute");
+      return (await bridge.openNotificationSettings()).opened;
     }
     return false;
   } catch {
@@ -105,25 +110,31 @@ async function platformName(): Promise<string> {
   }
 }
 
-async function saveToken(token: string) {
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return;
-  currentToken = token;
+async function authenticatedUserId() {
+  const { data: { user }, error } = await supabase.auth.getUser();
+  if (error || !user) throw new Error("push_session_unavailable");
+  return user.id;
+}
+
+async function confirmedInstallToken() {
+  const { data: { session } } = await supabase.auth.getSession();
+  return session?.user ? localStorage.getItem(installTokenKey(session.user.id)) : null;
+}
+
+async function saveToken(uid: string, token: string, signal: AbortSignal) {
+  if (signal.aborted || (await authenticatedUserId()) !== uid || signal.aborted) throw new Error("push_session_changed");
   const record = {
-    user_id: user.id,
-    token,
-    platform: await platformName(),
-    enabled: true,
-    last_seen_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
+    user_id: uid, token, platform: await platformName(), enabled: true,
+    last_seen_at: new Date().toISOString(), updated_at: new Date().toISOString(),
   };
   const language = localStorage.getItem("pf_lang")?.slice(0, 2);
   const locale = language === "es" || language === "pt" ? language : "en";
-  const { error } = await db.from("user_push_tokens").upsert({ ...record, locale }, { onConflict: "token" });
-  // Keep device registration compatible during a staggered database rollout.
-  if (error?.code === "PGRST204" || error?.code === "42703") {
-    await db.from("user_push_tokens").upsert(record, { onConflict: "token" });
+  let result = await db.from("user_push_tokens").upsert({ ...record, locale }, { onConflict: "token" }).abortSignal(signal);
+  if (!signal.aborted && (result.error?.code === "PGRST204" || result.error?.code === "42703")) {
+    result = await db.from("user_push_tokens").upsert(record, { onConflict: "token" }).abortSignal(signal);
   }
+  if (signal.aborted || result.error) throw new Error("push_server_registration_failed");
+  localStorage.setItem(installTokenKey(uid), token);
 }
 
 /** Real device acknowledgement: only called when this device actually got the message. */
@@ -138,6 +149,14 @@ export async function ackDelivered(messageIds: string[]) {
 }
 
 function openFromNotification(data: any) {
+  const directPeer = data?.direct_peer_id;
+  if (data?.kind === "direct_message" && typeof directPeer === "string" &&
+      /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(directPeer)) {
+    try { sessionStorage.setItem("pf_push_direct", directPeer); } catch { /* ignore */ }
+    window.dispatchEvent(new Event("pf-push-direct"));
+    if (!window.location.pathname.startsWith("/community")) window.location.assign("/community");
+    return;
+  }
   const groupId = data?.group_id || data?.groupId;
   const messageId = data?.message_id || data?.messageId;
   if (!groupId) return;
@@ -156,101 +175,108 @@ function openFromNotification(data: any) {
 async function attachListeners() {
   if (listenersReady) return;
   const PushNotifications = await plugin();
-  listenersReady = true;
-
-  await PushNotifications.addListener("registration", (t: any) => {
-    if (!t?.value) return;
-    saveToken(t.value).finally(() => settleToken(t.value));
-  });
-  await PushNotifications.addListener("registrationError", (e: any) => {
-    console.error("[push] registration error", e);
-    settleError(e?.error || e?.message || "registration_failed");
-  });
-  await PushNotifications.addListener("pushNotificationReceived", (n: any) => {
-    const id = n?.data?.message_id || n?.data?.messageId;
-    if (id) ackDelivered([id]);
-  });
-  await PushNotifications.addListener("pushNotificationActionPerformed", (a: any) => {
-    const data = a?.notification?.data || {};
-    const id = data.message_id || data.messageId;
-    if (id) ackDelivered([id]);
-    openFromNotification(data);
-  });
+  const attached: Array<{ remove(): Promise<void> }> = [];
+  try {
+    attached.push(await PushNotifications.addListener("registration", t => {
+      if (t?.value) settleToken(t.value);
+    }));
+    attached.push(await PushNotifications.addListener("registrationError", () => {
+      settleError("registration_failed");
+    }));
+    attached.push(await PushNotifications.addListener("pushNotificationReceived", n => {
+      const id = n?.data?.message_id || n?.data?.messageId;
+      if (id) void ackDelivered([id]);
+    }));
+    attached.push(await PushNotifications.addListener("pushNotificationActionPerformed", a => {
+      const data = a?.notification?.data || {};
+      const id = data.message_id || data.messageId;
+      if (id) void ackDelivered([id]);
+      openFromNotification(data);
+    }));
+    listenersReady = true;
+  } catch (error) {
+    await Promise.allSettled(attached.map(h => h.remove()));
+    throw error;
+  }
 }
 
-/**
- * Asks for permission only after explicit user intent.
- * Returns "granted" ONLY after APNs/FCM actually returns a device token.
- * A hard timeout prevents an endless "connecting" UI when APNs is unavailable.
- */
+async function registerThisDevice(timeoutMs: number) {
+  if (pendingOperation) return pendingOperation;
+  const controller = new AbortController();
+  const signal = controller.signal;
+  let timer: ReturnType<typeof setTimeout>;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      settleError("registration_timeout");
+      reject(new Error("registration_timeout"));
+    }, timeoutMs);
+  });
+  const operation = (async () => {
+    const uid = await authenticatedUserId();
+    await attachListeners();
+    if (signal.aborted) throw new Error("registration_timeout");
+    const native = await plugin();
+    if (signal.aborted) throw new Error("registration_timeout");
+    const registered = new Promise<string>((resolve, reject) => {
+      const waiter: RegistrationWaiter = { resolve, reject, timer: setTimeout(() => {
+        clearWaiter(waiter);
+        reject(new Error("registration_timeout"));
+      }, timeoutMs) };
+      waiters.push(waiter);
+    });
+    const [token] = await Promise.all([registered, Promise.resolve().then(() => native.register())]);
+    if (signal.aborted) throw new Error("registration_timeout");
+    await saveToken(uid, token, signal);
+  })();
+  pendingOperation = Promise.race([operation, deadline]).finally(() => {
+    clearTimeout(timer);
+    if (waiters.length) settleError("registration_ended");
+    pendingOperation = null;
+  });
+  return pendingOperation;
+}
+
+/** Only explicit consent prompts; enable requires APNs and server persistence. */
 export async function enablePush(timeoutMs = 10000): Promise<PushStatus> {
   if (!(await pushSupported())) return "unsupported";
   try {
-    const PushNotifications = await plugin();
-    let perm = await PushNotifications.checkPermissions();
-    if (perm.receive === "denied") {
-      setPushPreferred(false);
-      return "denied";
-    }
-    if (perm.receive !== "granted") perm = await PushNotifications.requestPermissions();
-    if (perm.receive !== "granted") {
-      setPushPreferred(false);
-      return "denied";
-    }
-
-    await attachListeners();
-
-    const registered = new Promise<string>((resolve, reject) => {
-      const waiter = {} as RegistrationWaiter;
-      waiter.resolve = resolve;
-      waiter.reject = reject;
-      waiter.timer = setTimeout(() => {
-        clearWaiter(waiter);
-        reject(new Error("registration_timeout"));
-      }, timeoutMs);
-      waiters.push(waiter);
-    });
-
-    await PushNotifications.register();
-    await registered;
-
+    const native = await plugin();
+    let perm = await native.checkPermissions();
+    if (perm.receive !== "granted" && perm.receive !== "denied") perm = await native.requestPermissions();
+    if (perm.receive !== "granted") return "denied";
+    await registerThisDevice(timeoutMs);
     setPushPreferred(true);
     return "granted";
-  } catch (e) {
-    console.error("[push] enable failed", e);
-    setPushPreferred(false);
+  } catch {
     return "error";
   }
 }
 
-/** Turns notifications off for this device only; other devices keep working. */
 export async function disablePush() {
-  setPushPreferred(false);
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return;
-  const q = db.from("user_push_tokens").update({ enabled: false, updated_at: new Date().toISOString() }).eq("user_id", user.id);
-  await (currentToken ? q.eq("token", currentToken) : q);
+  if (pendingOperation) await pendingOperation.catch(() => {});
+  const uid = await authenticatedUserId();
+  const token = localStorage.getItem(installTokenKey(uid));
+  if (!token) throw new Error("push_device_not_identified");
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 8000);
   try {
-    const PushNotifications = await plugin();
-    await PushNotifications.removeAllListeners();
-    listenersReady = false;
-  } catch { /* ignore */ }
+    const {error} = await db.from("user_push_tokens").update({enabled: false, updated_at: new Date().toISOString()})
+      .eq("user_id", uid).eq("token", token).abortSignal(ctrl.signal);
+    if (error || ctrl.signal.aborted) throw new Error("push_disable_failed");
+    setPushPreferred(false);
+    localStorage.removeItem(installTokenKey(uid));
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
-/** Re-registers silently when the member already opted in (no permission prompt). */
 export async function resumePush() {
-  if (!pushPreferred()) return;
-  if (!(await pushSupported())) return;
+  if (!pushPreferred() || !(await pushSupported())) return;
   try {
-    const PushNotifications = await plugin();
-    const perm = await PushNotifications.checkPermissions();
-    if (perm.receive !== "granted") {
-      setPushPreferred(false);
-      return;
-    }
-    await attachListeners();
-    await PushNotifications.register();
-  } catch { /* ignore */ }
+    if (await getPushPermission() !== "granted" || !(await confirmedInstallToken())) return;
+    await registerThisDevice(10000);
+  } catch { /* Preserve explicit opt-in during transient outages. */ }
 }
 
 /** Reads a pending deep-link stored by a notification tap. */

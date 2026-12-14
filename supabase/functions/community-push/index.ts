@@ -92,7 +92,7 @@ Deno.serve(async (req) => {
   let payload: any = {};
   try { payload = await req.json(); } catch { /* empty body */ }
 
-  const kind: string = ["message", "pinned", "invite", "call", "call_selected", "call_audience", "ice"].includes(payload?.kind) ? payload.kind : "message";
+  const kind: string = ["message", "direct_message", "pinned", "invite", "call", "call_selected", "call_audience", "ice"].includes(payload?.kind) ? payload.kind : "message";
   const messageId: string | undefined = payload?.message_id;
   const groupId: string | undefined = payload?.group_id;
   const inviteUserIds: string[] = Array.isArray(payload?.user_ids) ? payload.user_ids.slice(0, 200) : [];
@@ -157,6 +157,17 @@ Deno.serve(async (req) => {
     title = group?.name ?? "Prayer & Fire";
     bodyText = "A prayer room is live";
     deepLink = { group_id: groupId, kind: "call" };
+  } else if (kind === "direct_message") {
+    if (!messageId || !uuid.test(messageId)) return json({ error: "BAD_REQUEST" }, 400);
+    if (!apnsConfigured && !FCM_SERVER_KEY) return json({ error: "PUSH_CREDENTIALS_MISSING" }, 503);
+    // Actor from the verified bearer token; recipient exclusively from the committed row.
+    const { data: targets, error } = await admin.rpc("claim_community_direct_push", {
+      _message: messageId, _actor: user.id,
+    });
+    if (error) return json({ error: "DIRECT_PUSH_CLAIM_FAILED" }, 503);
+    recipients = (targets ?? []).map((row: {recipient_id: string}) => row.recipient_id);
+    bodyText = "You have a new private message";
+    deepLink = { direct_peer_id: user.id, kind: "direct_message" };
   } else if (kind === "invite") {
     if (!groupId || !inviteUserIds.length) return json({ error: "BAD_REQUEST" }, 400);
     // Only group leaders may trigger invite pushes.
@@ -185,7 +196,8 @@ Deno.serve(async (req) => {
       if (!isAdmin) return json({ error: "NO_PERMISSION" }, 403);
     }
 
-    const { data: targets } = await admin.rpc("community_push_targets", { _message_id: msg.id });
+    const { data: targets, error: targetsError } = await admin.rpc("community_push_targets", { _message_id: msg.id });
+    if (targetsError) return json({ error: "MESSAGE_TARGETS_FAILED" }, 503);
     recipients = (targets ?? []).map((r: any) => r.user_id);
 
     const { data: g } = await admin.from("community_groups").select("name").eq("id", msg.group_id).maybeSingle();
@@ -218,12 +230,12 @@ Deno.serve(async (req) => {
 
   if (!recipients.length) return json({ configured: apnsConfigured, recipients: 0, dispatched: 0 });
 
-  const tokenRows: { token: string; platform?: string; locale?: string }[] = [];
+  const tokenRows: { token: string; platform?: string; locale?: string; user_id?: string }[] = [];
   // Keep PostgREST URLs bounded even when the general audience is large.
   for (let offset = 0; offset < recipients.length; offset += 100) {
    const { data: tokens, error } = await admin
     .from("user_push_tokens")
-    .select(prayerCall ? "token, platform, user_id, locale" : "token, platform, user_id")
+    .select((prayerCall || kind === "direct_message") ? "token, platform, user_id, locale" : "token, platform, user_id")
     .in("user_id", recipients.slice(offset, offset + 100))
     .eq("enabled", true);
    if (error) return json({ error: "PUSH_TOKEN_LOOKUP_FAILED" }, 503);
@@ -247,7 +259,9 @@ Deno.serve(async (req) => {
     const notificationBody = prayerCall
       ? row.locale === "es" ? "Hay una sala de oración en vivo"
         : row.locale === "pt" ? "Há uma sala de oração ao vivo" : bodyText
-      : bodyText;
+      : kind === "direct_message" ? row.locale === "es" ? "Tienes un mensaje privado nuevo"
+        : row.locale === "pt" ? "Você tem uma nova mensagem privada" : bodyText
+        : bodyText;
     try {
       const isApple = (row.platform ?? "ios") === "ios";
       if (isApple && !apnsConfigured) continue;

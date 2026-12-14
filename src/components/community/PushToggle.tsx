@@ -37,16 +37,30 @@ export default function PushToggle({ lang = "en" as Lang }: { lang?: Lang }) {
   };
 
   useEffect(() => {
-    refreshState();
-  }, []);
+    const refreshOnReturn = () => {
+      if (document.visibilityState === "visible" && !busy) void refreshState();
+    };
+    refreshOnReturn();
+    document.addEventListener("visibilitychange", refreshOnReturn);
+    return () => document.removeEventListener("visibilitychange", refreshOnReturn);
+  }, [busy]);
 
   const change = async (v: boolean) => {
     setNote("");
     setFailed(false);
 
     if (!v) {
-      setOn(false);
-      await disablePush();
+      setBusy(true);
+      try {
+        await disablePush();
+        setOn(false);
+      } catch {
+        setFailed(true);
+        setNote(L("Could not turn off alerts for this iPhone. Try again.", "No se pudieron desactivar las alertas de este iPhone. Inténtalo de nuevo.", "Não foi possível desativar os alertas neste iPhone. Tente novamente."));
+        return;
+      } finally {
+        setBusy(false);
+      }
       setNote(L(
         "Community alerts are off on this iPhone.",
         "Las alertas de Community están desactivadas en este iPhone.",
@@ -120,7 +134,7 @@ export default function PushToggle({ lang = "en" as Lang }: { lang?: Lang }) {
   const unavailable = supported === false;
 
   return (
-    <div className="rounded-2xl bg-zinc-950 border border-white/10 overflow-hidden">
+    <div className="rounded-2xl bg-card text-card-foreground border border-border overflow-hidden">
       <div className="px-4 pt-4 pb-3">
         <div className="text-[11px] uppercase tracking-[0.18em] text-[#DBB375] font-black">
           {L("Community notifications", "Notificaciones de Community", "Notificações da Comunidade")}
@@ -128,12 +142,12 @@ export default function PushToggle({ lang = "en" as Lang }: { lang?: Lang }) {
       </div>
 
       <div className="px-4 pb-4 flex items-center gap-3">
-        {on ? <Bell className="w-5 h-5 text-[#DBB375]" /> : <BellOff className="w-5 h-5 text-zinc-500" />}
+        {on ? <Bell className="w-5 h-5 text-[#DBB375]" /> : <BellOff className="w-5 h-5 text-muted-foreground" />}
         <div className="flex-1 min-w-0">
           <div className="font-bold text-sm">
             {L("Allow alerts on this iPhone", "Permitir alertas en este iPhone", "Permitir alertas neste iPhone")}
           </div>
-          <p className="text-xs text-zinc-500 mt-0.5">
+          <p className="text-xs text-muted-foreground mt-0.5">
             {L(
               "Get iPhone alerts for new Community messages, mentions and announcements.",
               "Recibe alertas en tu iPhone por nuevos mensajes, menciones y anuncios de Community.",
@@ -142,6 +156,7 @@ export default function PushToggle({ lang = "en" as Lang }: { lang?: Lang }) {
           </p>
         </div>
         <Switch
+          aria-label={L("Allow alerts on this iPhone", "Permitir alertas en este iPhone", "Permitir alertas neste iPhone")}
           checked={on}
           onCheckedChange={change}
           disabled={busy || unavailable}
@@ -149,7 +164,7 @@ export default function PushToggle({ lang = "en" as Lang }: { lang?: Lang }) {
       </div>
 
       {busy && (
-        <div className="px-4 pb-3 text-xs text-zinc-400 flex items-center gap-2">
+        <div className="px-4 pb-3 text-xs text-muted-foreground flex items-center gap-2">
           <RefreshCw className="w-3.5 h-3.5 animate-spin" />
           {L(
             "Connecting notifications…",
@@ -160,7 +175,7 @@ export default function PushToggle({ lang = "en" as Lang }: { lang?: Lang }) {
       )}
 
       {!busy && note && (
-        <div className={`px-4 pb-3 text-xs ${failed ? "text-red-300" : "text-[#E8BD74]"}`}>
+        <div className={`px-4 pb-3 text-xs ${failed ? "text-destructive" : "text-foreground"}`}>
           {note}
         </div>
       )}
@@ -169,7 +184,7 @@ export default function PushToggle({ lang = "en" as Lang }: { lang?: Lang }) {
         <div className="px-4 pb-4">
           <button
             onClick={openSettings}
-            className="h-10 px-4 rounded-xl bg-[#681B3D] text-black text-xs font-black inline-flex items-center gap-2"
+            className="h-10 px-4 rounded-xl bg-[#681B3D] text-white text-xs font-black inline-flex items-center gap-2"
           >
             <ExternalLink className="w-4 h-4" />
             {L("Open iPhone Settings", "Abrir Ajustes del iPhone", "Abrir Ajustes do iPhone")}
@@ -180,8 +195,8 @@ export default function PushToggle({ lang = "en" as Lang }: { lang?: Lang }) {
       {!busy && failed && permission !== "denied" && (
         <div className="px-4 pb-4">
           <button
-            onClick={() => { if (supported === null) { void refreshState(); } else { void change(true); } }}
-            className="h-10 px-4 rounded-xl bg-[#681B3D] text-black text-xs font-black"
+            onClick={() => { if (supported === null) { void refreshState(); } else { void change(!on); } }}
+            className="h-10 px-4 rounded-xl bg-[#681B3D] text-white text-xs font-black"
           >
             {L("Try again", "Intentar de nuevo", "Tentar novamente")}
           </button>
@@ -189,7 +204,7 @@ export default function PushToggle({ lang = "en" as Lang }: { lang?: Lang }) {
       )}
 
       {!busy && unavailable && (
-        <div className="px-4 pb-4 text-xs text-zinc-500">
+        <div className="px-4 pb-4 text-xs text-muted-foreground">
           {L(
             "Notifications are not available on this build yet.",
             "Las notificaciones todavía no están disponibles en este build.",

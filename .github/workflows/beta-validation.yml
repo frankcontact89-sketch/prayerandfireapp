@@ -5,6 +5,7 @@ on:
     branches:
       - improve/community-ui-review-2026-10-27
       - improve/prayer-room-128001
+      - fix/iphone-community-prayer-qa
   pull_request:
     branches:
       - main
