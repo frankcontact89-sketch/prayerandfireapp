@@ -39,6 +39,10 @@ jobs:
             esac
             cp "$src" "$wd/supabase/migrations/"
           done
+          # Canonical history already published membership rows in August.
+          # Keep November's replacement function and scope the edit to this copy.
+          sed -i '/^alter publication supabase_realtime add table public\.community_group_members;$/d' \
+            "$wd/supabase/migrations/20261125212000_community_membership_updates.sql"
           # Reconstruct missing interfaces from the legacy permission predicates,
           # for this rehearsal only. Never grant privileged roles or seed users.
           cat > "$wd/supabase/migrations/20261125205959_rehearsal_legacy_contract.sql" <<'SQL'
