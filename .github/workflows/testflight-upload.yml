@@ -142,7 +142,8 @@ jobs:
 
   build-and-upload:
     needs: signing-preflight
-    runs-on: macos-15
+    # Standard Intel pool: avoid hosted ARM64 capacity cancellations.
+    runs-on: macos-15-intel
     timeout-minutes: 45
     env:
       APP_BUNDLE_ID: com.frankcontact89.prayerandfiremobile
