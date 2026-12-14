@@ -1,0 +1,56 @@
+{
+  admin off
+  auto_https off
+}
+:18960 {
+  bind 127.0.0.1
+
+  # Serve injects this peer identity, removing any client-supplied identity
+  # headers. This listener must remain loopback-only and never be forwarded
+  # by GitHub. Supply a single approved QA peer locally; do not commit identities.
+  @not_qa_peer not header Tailscale-User-Login {$PF_ALLOWED_LOGIN:never-match-this.invalid}
+  handle @not_qa_peer {
+    respond 404
+  }
+
+  @health {
+    method GET
+    path /healthz
+  }
+  handle @health {
+    header Cache-Control no-store
+    respond "Prayer & Fire QA: red privada OK" 200
+  }
+
+  @session_token {
+    method POST OPTIONS
+    path /auth/v1/token
+    query grant_type=password grant_type=refresh_token
+  }
+  @session_other {
+    method GET POST OPTIONS
+    path /auth/v1/user /auth/v1/logout
+  }
+  @app_api path /rest/v1/* /realtime/v1/* /functions/v1/community-push /storage/v1/object/community-media /storage/v1/object/community-media/* /storage/v1/object/authenticated/community-media/* /storage/v1/object/sign/community-media/*
+  handle @session_token {
+    import isolated_backend
+  }
+  handle @session_other {
+    import isolated_backend
+  }
+  handle @app_api {
+    import isolated_backend
+  }
+
+  handle {
+    respond 404
+  }
+}
+
+(isolated_backend) {
+  reverse_proxy 127.0.0.1:18000 {
+    header_up -Tailscale-User-Login
+    header_up -Tailscale-User-Name
+    header_up -Tailscale-User-Profile-Pic
+  }
+}
