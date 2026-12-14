@@ -1,0 +1,48 @@
+name: Community isolated Supabase
+on:
+  workflow_dispatch:
+  push:
+    branches: [fix/iphone-community-prayer-qa]
+    paths:
+      - '.github/workflows/community-isolated.yml'
+      - 'supabase/**'
+      - 'tests/community-supabase-real.mjs'
+      - 'tests/fixtures/community-isolated-schema.sql'
+permissions:
+  contents: read
+jobs:
+  local-stack:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.119.0
+      - name: Build the local-only fixture environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/community-stack"
+          mkdir -p "$dir/supabase"
+          printf 'project_id = "prayer-fire-ci"\n' >"$dir/supabase/config.toml"
+          mkdir -p "$dir/supabase/migrations"
+          cp tests/fixtures/community-isolated-schema.sql "$dir/supabase/migrations/20261125180000_fixture.sql"
+          for migration in 20261125191000_community_direct_messages 20261214032000_direct_push_claim 20261214032500_community_inbox_summaries 20261214033000_group_invite_atomic; do
+            cp "supabase/migrations/$migration.sql" "$dir/supabase/migrations/"
+          done
+          printf 'SUPABASE_TEST_WORKDIR=%s\n' "$dir" >> "$GITHUB_ENV"
+          if ! env -u SUPABASE_ACCESS_TOKEN -u SUPABASE_DB_PASSWORD supabase --workdir "$dir" start -x studio,imgproxy >"$RUNNER_TEMP/stack-start.log" 2>&1; then
+            python -c 'import re,sys; txt=open(sys.argv[1]).read(); print("Start/migration failed; last migration:",next(iter(re.findall(r"(?i)applying migration ([a-z0-9_.-]+)",txt)[-1:]),"unknown"),"SQLSTATE:",next(iter(re.findall(r"SQLSTATE ([0-9A-Z]{5})",txt)[-1:]),"unknown"))' "$RUNNER_TEMP/stack-start.log"
+            exit 1
+          fi
+      - name: Verify real Auth and RLS through local HTTP
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          supabase --workdir "$SUPABASE_TEST_WORKDIR" status -o json >"$RUNNER_TEMP/pf-status.json"
+          node tests/community-supabase-real.mjs "$RUNNER_TEMP/pf-status.json"
+      - name: Destroy only the ephemeral local stack
+        if: always() && env.SUPABASE_TEST_WORKDIR != ''
+        run: supabase --workdir "$SUPABASE_TEST_WORKDIR" stop --no-backup >/dev/null 2>&1 || true
