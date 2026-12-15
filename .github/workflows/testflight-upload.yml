@@ -300,9 +300,6 @@ jobs:
           audio_tests=(tests/prayer-capture-sender.test.mjs)
           if [ -f tests/prayer-peer-recovery.test.mjs ]; then audio_tests+=(tests/prayer-peer-recovery.test.mjs); fi
           node --experimental-strip-types --test "${audio_tests[@]}"
-          if [ "$PF_PRAYERS_INTERNAL" = true ]; then
-            node --experimental-strip-types --test tests/prayers-internal.test.mjs tests/ios-auth-connection.test.mjs
-          fi
           grep -Fq 'if (import.meta.env.VITE_PF_ISOLATED_STAGE === "1") return false;' src/lib/push.ts
 
       - name: Install dependencies and build web app
@@ -353,6 +350,10 @@ jobs:
           NODE
           # Verify that Capacitor plugins are installed and compatible before the web/iOS build.
           npm ls @capacitor/core @capacitor/ios @capacitor/camera @capacitor/push-notifications @capacitor/share --depth=0
+
+      - name: Verify private Prayers and Auth after npm ci
+        if: inputs.prayers_internal == true
+        run: node --experimental-strip-types --test tests/prayers-internal.test.mjs tests/ios-auth-connection.test.mjs
 
       - name: Build Vite web application for the selected internal test profile
         env:
@@ -1007,4 +1008,3 @@ jobs:
           rm -rf -- "$RUNNER_TEMP/export" "$RUNNER_TEMP/PrayerAndFire.xcarchive" "$RUNNER_TEMP/sim-derived" \
             "$RUNNER_TEMP/testflight-diagnostics" "$RUNNER_TEMP/ExportOptions.plist" "$RUNNER_TEMP/xcode-export-help.log"
           rm -f -- "$RUNNER_TEMP/appstore.mobileprovision" "$RUNNER_TEMP/appstore-profile.plist" "$RUNNER_TEMP/distribution.p12"
-
