@@ -28,6 +28,9 @@ on:
 permissions:
   contents: read
 
+env:
+  PF_CODESPACE_QA_ORIGIN: https://reimagined-goldfish-69xw65vx9wxqc97r-18840.app.github.dev
+
 # Avoid simultaneous signed uploads competing for the same iOS project and Apple session.
 concurrency:
   group: prayer-fire-testflight-${{ github.ref }}
@@ -49,16 +52,13 @@ jobs:
         if: inputs.upload == true
         with:
           node-version: '22'
-      - name: Verify public staging HTTPS and two isolated QA logins
+      - name: Verify isolated HTTPS and the two-account Auth, Community, and Prayer Room test
         if: inputs.upload == true
         env:
-          PF_STAGE_URL: ${{ vars.PF_STAGING_SUPABASE_URL }}
-          PF_STAGE_REF: ${{ vars.PF_STAGING_SUPABASE_REF }}
+          PF_STAGE_URL: ${{ env.PF_CODESPACE_QA_ORIGIN }}
           PF_STAGE_KEY: ${{ secrets.PF_STAGING_SUPABASE_PUBLISHABLE_KEY }}
-          PF_STAGE_QA_GROUP: ${{ vars.PF_STAGING_QA_GROUP_ID }}
-          PF_STAGE_QA_PASSWORD_A: ${{ secrets.PF_STAGING_QA_PASSWORD_A }}
-          PF_STAGE_QA_PASSWORD_B: ${{ secrets.PF_STAGING_QA_PASSWORD_B }}
-        run: node scripts/testflight-staging-auth.mjs
+        run: node scripts/testflight-codespace-readiness.mjs
+
       - name: Check signing secrets are configured
         if: inputs.upload == true
         env:
@@ -134,7 +134,7 @@ jobs:
                  groups.data.some(row=>typeof row.attributes?.isInternalGroup!=='boolean' ||
                      typeof row.attributes?.hasAccessToAllBuilds!=='boolean'))
                 throw Error('Could not verify automatic distribution on all existing beta groups');
-              const target=groups.data.filter(row=>row.attributes.name?.normalize('NFC')==='Líderes');
+              const target=groups.data.filter(row=>['Líderes','Prayer & Fire — Líderes beta'].includes(row.attributes.name?.normalize('NFC')));
               if(target.length!==1 || target[0].attributes.isInternalGroup || target[0].attributes.publicLinkEnabled!==false)
                 throw Error('Expected the existing private external tester group');
               for(const group of groups.data.filter(row=>row.attributes.hasAccessToAllBuilds===true)) {
@@ -316,8 +316,7 @@ jobs:
         env:
           VITE_PF_ISOLATED_STAGE: "1"
           PF_UPLOADING: ${{ inputs.upload }}
-          PF_STAGE_REF: ${{ vars.PF_STAGING_SUPABASE_REF }}
-          VITE_SUPABASE_URL: ${{ inputs.upload && vars.PF_STAGING_SUPABASE_URL || 'https://pf-compile-only.invalid' }}
+          VITE_SUPABASE_URL: ${{ inputs.upload && env.PF_CODESPACE_QA_ORIGIN || 'https://pf-compile-only.invalid' }}
           VITE_SUPABASE_PUBLISHABLE_KEY: ${{ inputs.upload && secrets.PF_STAGING_SUPABASE_PUBLISHABLE_KEY || 'sb_publishable_compile_only_fixture' }}
         run: |
           set -euo pipefail
@@ -329,8 +328,7 @@ jobs:
           try { parsed = new URL(url); } catch { fail(); }
           if (url !== parsed.origin || parsed.protocol !== 'https:' || parsed.hostname.endsWith('.localhost') || parsed.hostname === 'localhost' || parsed.hostname.includes('xikmhnulxksadgvzajdk')) fail();
           if (process.env.PF_UPLOADING === 'true' &&
-              (!/^[a-z0-9]{20}$/.test(process.env.PF_STAGE_REF || '') ||
-               parsed.hostname !== process.env.PF_STAGE_REF + '.supabase.co' || parsed.port)) fail();
+              (url !== process.env.PF_CODESPACE_QA_ORIGIN || parsed.port)) fail();
           if (!key?.startsWith('sb_publishable_')) {
             let role;
             try { role = JSON.parse(Buffer.from(key.split('.')[1], 'base64url')).role; } catch { fail(); }
@@ -711,7 +709,7 @@ jobs:
       - name: Verify signed IPA is isolated and ready for internal TestFlight
         if: inputs.upload == true
         env:
-          STAGE_URL: ${{ vars.PF_STAGING_SUPABASE_URL }}
+          STAGE_URL: ${{ env.PF_CODESPACE_QA_ORIGIN }}
         run: |
           set -euo pipefail
           IPA_DIR="$(mktemp -d)"
@@ -807,7 +805,7 @@ jobs:
                  groups.data.some(row=>typeof row.attributes?.isInternalGroup!=='boolean' ||
                      typeof row.attributes?.hasAccessToAllBuilds!=='boolean'))
                 throw Error('Could not verify automatic distribution on all existing beta groups');
-              const target=groups.data.filter(row=>row.attributes.name?.normalize('NFC')==='Líderes');
+              const target=groups.data.filter(row=>['Líderes','Prayer & Fire — Líderes beta'].includes(row.attributes.name?.normalize('NFC')));
               if(target.length!==1 || target[0].attributes.isInternalGroup || target[0].attributes.publicLinkEnabled!==false)
                 throw Error('Expected the existing private external tester group');
               for(const group of groups.data.filter(row=>row.attributes.hasAccessToAllBuilds===true)) {
@@ -838,6 +836,13 @@ jobs:
             console.log('Verified private internal audience: one approved owner with accepted access.');
           })().catch(e=>{console.error(e.message);process.exitCode=1;});
           JS
+
+      - name: Recheck HTTPS and QA approval immediately before upload
+        if: inputs.upload == true
+        env:
+          PF_STAGE_URL: ${{ env.PF_CODESPACE_QA_ORIGIN }}
+          PF_STAGE_KEY: ${{ secrets.PF_STAGING_SUPABASE_PUBLISHABLE_KEY }}
+        run: node scripts/testflight-codespace-readiness.mjs
 
       - name: Upload to TestFlight
         if: inputs.upload == true
