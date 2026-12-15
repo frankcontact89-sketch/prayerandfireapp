@@ -5,6 +5,9 @@ import { Card } from "./ui/card";
 import { Calendar, MapPin, Video, XCircle, Bell, BellOff, ArrowLeft } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { notificationHaptic } from "@/lib/haptics";
+import { useAppLanguage } from "@/lib/app-language";
+import { eventReminderDelay, eventTime, formatEventTime } from "@/lib/event-time";
+import { L } from "./content/lang";
 
 interface Event {
   id: string;
@@ -32,6 +35,7 @@ export function EventsScreen({ t, onNewEvents, onBack }: EventsScreenProps) {
   const [loadError, setLoadError] = useState(false);
   const [now, setNow] = useState<number>(Date.now());
   const { toast } = useToast();
+  const { language } = useAppLanguage();
 
   useEffect(() => {
     loadEvents();
@@ -157,27 +161,25 @@ export function EventsScreen({ t, onNewEvents, onBack }: EventsScreenProps) {
   };
 
   const setReminder = (event: Event) => {
-    const eventDate = new Date(event.event_date);
     const now = Date.now();
-    
-    // Only block if the event has already passed
-    if (eventDate.getTime() <= now) {
+    const millis = eventTime(event.event_date);
+    const delay = eventReminderDelay(event.event_date, now);
+    if (delay === null) {
       toast({
         title: t("error"),
-        description: t("eventAlreadyPassed"),
+        description: millis === null
+          ? L(language, "Event time unavailable.", "Hora del evento no disponible.", "Horário do evento indisponível.")
+          : millis <= now ? t("eventAlreadyPassed")
+          : L(language, "Set the reminder closer to the event date.", "Configura el recordatorio más cerca de la fecha del evento.", "Defina o lembrete mais perto da data do evento."),
         variant: "destructive",
       });
       return;
     }
 
-    // Request notification permission
-    if ("Notification" in window && Notification.permission !== "granted") {
-      Notification.requestPermission();
+    if ("Notification" in window && Notification.permission === "default") {
+      void Notification.requestPermission().catch(() => {});
     }
 
-    // Calculate reminder time: 10 minutes before, or immediately if less than 10 min
-    const reminderTime = eventDate.getTime() - 10 * 60 * 1000;
-    const delay = Math.max(reminderTime - now, 1000); // At least 1 second delay
     const timeoutId = setTimeout(() => {
       // Trigger notification
       if ("Notification" in window && Notification.permission === "granted") {
@@ -256,7 +258,9 @@ export function EventsScreen({ t, onNewEvents, onBack }: EventsScreenProps) {
       )}
 
       <div className="grid gap-4">
-        {events.map((event) => (
+        {events.map((event) => {
+          const starts = eventTime(event.event_date);
+          return (
             <Card key={event.id} className="p-5 rounded-2xl border-[#E5BB70]/20 bg-[#180F16] text-white">
               <div className="flex flex-col md:flex-row gap-4">
                 {event.image_url && (
@@ -268,7 +272,9 @@ export function EventsScreen({ t, onNewEvents, onBack }: EventsScreenProps) {
                   <div className="space-y-2">
                     <div className="flex items-center gap-2 text-sm">
                       <Calendar className="w-4 h-4 text-primary" />
-                      <span>{new Date(event.event_date).toLocaleString()}</span>
+                      {starts === null
+                        ? <span>{L(language, "Time to be confirmed", "Horario por confirmar", "Horário a confirmar")}</span>
+                        : <time dateTime={event.event_date}>{formatEventTime(event.event_date, language)}</time>}
                     </div>
                     {event.is_online ? (
                       <div className="flex items-center gap-2 text-sm">
@@ -303,7 +309,7 @@ export function EventsScreen({ t, onNewEvents, onBack }: EventsScreenProps) {
                         <BellOff className="w-4 h-4" />
                         {t("cancelReminder")}
                       </Button>
-                    ) : new Date(event.event_date).getTime() <= now ? (
+                    ) : starts === null ? null : starts <= now ? (
                       <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-muted text-muted-foreground">
                         {t("eventEnded") || "Event Ended"}
                       </span>
@@ -317,7 +323,8 @@ export function EventsScreen({ t, onNewEvents, onBack }: EventsScreenProps) {
                 </div>
               </div>
             </Card>
-        ))}
+          );
+        })}
       </div>
     </div>
   );
