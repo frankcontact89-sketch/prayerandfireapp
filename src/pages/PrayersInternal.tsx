@@ -4,7 +4,7 @@ import { ThemeProvider } from "next-themes";
 import { supabase } from "@/integrations/supabase/client";
 import { AppLanguageProvider, useAppLanguage } from "@/lib/app-language";
 import { withAuthDeadline } from "@/lib/auth-connection";
-import { prayersPolicy, PRAYERS_INTERNAL_MARKER, PRAYERS_NAME } from "@/lib/prayers-internal";
+import { getPrayersPolicy, PRAYERS_INTERNAL_MARKER, PRAYERS_NAME } from "@/lib/prayers-internal";
 import VoiceRoom from "@/components/community/VoiceRoom";
 
 export default function PrayersInternal() {
@@ -14,6 +14,7 @@ export default function PrayersInternal() {
 }
 
 function PrivateAudioTest() {
+  const prayersPolicy = getPrayersPolicy();
   const { language, setLanguage } = useAppLanguage();
   const t = (en: string, es: string, pt: string) => language === "es" ? es : language === "pt" ? pt : en;
   const [session, setSession] = useState<Session | null>();

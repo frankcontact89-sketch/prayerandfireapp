@@ -89,4 +89,9 @@ export function createPrayersPolicy(expected = pins, transport: typeof fetch = g
     allowsRoom: (id: string, user: string) => !!usableRoster() && roomId === id && ownerId === user };
 }
 
-export const prayersPolicy = createPrayersPolicy();
+// Initialize only when a diagnostic caller actually needs the policy.
+let diagnosticPolicy: ReturnType<typeof createPrayersPolicy> | undefined;
+export function getPrayersPolicy() {
+  if (!prayersInternal) throw new Error("Private Prayers policy is only available in its diagnostic build");
+  return diagnosticPolicy ??= createPrayersPolicy();
+}

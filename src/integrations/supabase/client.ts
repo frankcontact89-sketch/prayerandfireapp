@@ -2,7 +2,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { createStageAuthFetch } from '@/lib/auth-connection';
 import type { Database } from './types';
-import { prayersInternal, prayersPolicy, PRAYERS_ORIGIN } from '@/lib/prayers-internal';
+import { prayersInternal, getPrayersPolicy, PRAYERS_ORIGIN } from '@/lib/prayers-internal';
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
 const SUPABASE_PUBLISHABLE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
@@ -24,7 +24,7 @@ if (prayersInternal && (!isIsolatedAuth || SUPABASE_URL !== PRAYERS_ORIGIN || !S
   throw new Error("Invalid configuration for the private audio test");
 }
 export const supabase = createClient<AppDatabase>(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
-  ...(isIsolatedAuth ? { global: { fetch: createStageAuthFetch(new URL(SUPABASE_URL).origin, prayersInternal ? prayersPolicy.fetch : undefined) } } : {}),
+  ...(isIsolatedAuth ? { global: { fetch: createStageAuthFetch(new URL(SUPABASE_URL).origin, prayersInternal ? getPrayersPolicy().fetch : undefined) } } : {}),
   auth: {
     persistSession: true,
     ...(prayersInternal ? { storageKey: "pf-prayers-internal-auth", detectSessionInUrl: false } : {}),

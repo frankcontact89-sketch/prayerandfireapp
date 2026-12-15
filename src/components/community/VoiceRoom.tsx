@@ -11,7 +11,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Muta
 import { Mic, MicOff, Hand, Smile, ChevronDown, Users, Volume2, AudioLines, Phone, Smartphone, Bluetooth, Headphones, Check, Settings2 } from "lucide-react";
 import { nativePrayerAudio, prayerAudioRoute } from "./prayerAudioRoute";
 import { supabase } from "@/integrations/supabase/client";
-import { prayersPolicy } from "@/lib/prayers-internal";
+import { getPrayersPolicy } from "@/lib/prayers-internal";
 
 // Small-group WebRTC beta: Realtime broadcasts are signaling only; microphone
 // audio flows peer-to-peer. Private Realtime channel policies are required.
@@ -634,7 +634,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
           return;
         }
         phase = "authentication";
-        if (import.meta.env.VITE_PF_PRAYERS_INTERNAL === "1" && !prayersPolicy.allowsRoom(groupId, userId)) {
+        if (import.meta.env.VITE_PF_PRAYERS_INTERNAL === "1" && !getPrayersPolicy().allowsRoom(groupId, userId)) {
           fail("CONTROLLED_ROOM_DENIED", false, "denied");
           return;
         }
