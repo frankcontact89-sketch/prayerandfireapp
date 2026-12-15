@@ -5,7 +5,7 @@ import { GENERAL_PRAYER_ROOM_ID } from "./generalPrayerRoom";
 import DirectMessages from "./DirectMessages";
 import { createPortal } from "react-dom";
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
-import { Mic, MicOff, Hand, MoreHorizontal, ChevronDown, Users, Volume2, AudioLines, Phone, Smartphone, Bluetooth, Headphones, Check, Settings2 } from "lucide-react";
+import { Mic, MicOff, Hand, Smile, ChevronDown, Users, Volume2, AudioLines, Phone, Smartphone, Bluetooth, Headphones, Check, Settings2 } from "lucide-react";
 import { nativePrayerAudio, prayerAudioRoute } from "./prayerAudioRoute";
 import { supabase } from "@/integrations/supabase/client";
 import { prayersPolicy } from "@/lib/prayers-internal";
@@ -65,12 +65,10 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
   const [directPerson, setDirectPerson] = useState<string>();
   const [profileOpen, setProfileOpen] = useState(false);
   const [contactError, setContactError] = useState(false);
-  const [reportStatus, setReportStatus] = useState<"confirm" | "sending" | "sent" | "error">();
   const [localMutes, setLocalMutes] = useState<Set<string>>(() => new Set());
   const localMutesRef = useRef(new Set<string>());
   const [blockedUsers, setBlockedUsers] = useState<Set<string>>(() => new Set());
   const blockedUsersRef = useRef(new Set<string>());
-  const [blockStatus, setBlockStatus] = useState<"confirm" | "sending" | "error">();
   const [menu, setMenu] = useState<"reactions" | "route" | "participants" | null>(null);
   const [routes, setRoutes] = useState<Awaited<ReturnType<typeof prayerAudioRoute.routes>>>();
   const [routeError, setRouteError] = useState(false);
@@ -171,19 +169,6 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
       });
     return () => { active = false; };
   }, [applyBlocks, userId]);
-
-  const blockParticipant = async (id: string) => {
-    setBlockStatus("sending");
-    try {
-      const { error } = await supabase.from("community_blocks").upsert(
-        { blocker_id: userId, blocked_id: id },
-        { onConflict: "blocker_id,blocked_id", ignoreDuplicates: true },
-      );
-      if (error) throw error;
-      applyBlocks([id]);
-      setBlockStatus(undefined);
-    } catch { setBlockStatus("error"); }
-  };
 
   const participantIds = participants.map(person => person.id).sort().join(",");
   useEffect(() => {
@@ -1114,7 +1099,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
               const avatar = profile?.avatar_url || (local ? userAvatar : null);
               const talking = !isMuted && !blockedUsers.has(person.id) && speaking.has(person.id);
               return <div key={person.id} className={`flex min-w-0 flex-col items-center gap-2 px-1 ${participants.length === 1 ? "basis-full" : "basis-1/3"}`}>
-                <button type="button" disabled={local || import.meta.env.VITE_PF_PRAYERS_INTERNAL === "1" || blockStatus === "sending"} aria-label={displayName} onClick={() => { setSelectedPerson(person.id); setProfileOpen(false); setContactError(false); setReportStatus(undefined); setBlockStatus(undefined); setModerationStatus(undefined); }}
+                <button type="button" disabled={local || import.meta.env.VITE_PF_PRAYERS_INTERNAL === "1"} aria-label={displayName} onClick={() => { setSelectedPerson(person.id); setProfileOpen(false); setContactError(false); setModerationStatus(undefined); }}
                   className={`relative grid place-items-center rounded-full bg-[#5C061F] font-semibold text-[#FFE6B2] size-[clamp(3.75rem,22vw,6rem)] text-xl sm:text-2xl ${talking ? "ring-2 ring-[#BB8A3E] ring-offset-2 ring-offset-background" : ""}`}>
                   {talking && <span aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-full ring-2 ring-[#C39143] motion-safe:animate-ping" />}
                   {displayName.trim().split(/\s+/).slice(0, 2).map(word => word[0]).join("").toUpperCase()}
@@ -1155,8 +1140,6 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
             <button type="button" className="min-h-11 px-2 text-sm" aria-expanded={profileOpen} onClick={() => setProfileOpen(show => !show)}>
               {t("View profile", "Ver perfil", "Ver perfil")}
             </button>
-            <button type="button" className="min-h-11 px-2 text-sm" disabled={reportStatus === "sending" || reportStatus === "sent"}
-              onClick={() => setReportStatus("confirm")}>{t("Report", "Denunciar", "Denunciar")}</button>
             {authority.moderator && <>
               <button type="button" disabled={moderationStatus === "saving"} className="min-h-11 px-2 text-sm" onClick={() => void moderate(selectedPerson, "turn")}>{t("Give the floor", "Dar la palabra", "Dar a palavra")}</button>
               {authority.admin && <button type="button" disabled={moderationStatus === "saving"} className="min-h-11 px-2 text-sm" onClick={() => void moderate(selectedPerson, "moderator")}>{t("Make moderator", "Asignar moderador", "Nomear moderador")}</button>}
@@ -1175,17 +1158,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
                 void prayerAudioRoute.presentContact({ name: displayName }).catch(() => setContactError(true));
               }
             }}>{t("Add contact", "Agregar contacto", "Adicionar contato")}</button>}
-            {blockedUsers.has(selectedPerson)
-              ? <p role="status" className="text-sm">{t("User blocked", "Usuario bloqueado", "Usuário bloqueado")}</p>
-              : <button type="button" className="min-h-11 px-2 text-sm text-destructive" disabled={blockStatus === "sending"}
-                onClick={() => setBlockStatus("confirm")}>{t("Block", "Bloquear", "Bloquear")}</button>}
-            {blockStatus === "confirm" && <div className="flex flex-wrap items-center gap-2 text-sm">
-              <p>{t("Block this participant in Community?", "¿Bloquear a este participante en Community?", "Bloquear este participante na Comunidade?")}</p>
-              <button type="button" className="min-h-11 px-2 font-semibold text-destructive" onClick={() => void blockParticipant(selectedPerson)}>
-                {t("Confirm block", "Confirmar bloqueo", "Confirmar bloqueio")}
-              </button>
-            </div>}
-            {blockStatus === "error" && <p role="alert" className="text-sm text-destructive">{t("Could not block the user", "No se pudo bloquear al usuario", "Não foi possível bloquear o usuário")}</p>}
+            {blockedUsers.has(selectedPerson) && <p role="status" className="text-sm">{t("User blocked", "Usuario bloqueado", "Usuário bloqueado")}</p>}
             {contactError && <p role="alert" className="text-sm text-destructive">{t("Could not open Contacts", "No se pudo abrir Contactos", "Não foi possível abrir Contatos")}</p>}
             {profileOpen && (
               <div className="mb-1 flex items-center gap-2 rounded-lg bg-secondary p-2">
@@ -1194,21 +1167,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
                 <span className="truncate text-sm">{profiles[selectedPerson]?.username || participants.find(person => person.id === selectedPerson)?.name}</span>
               </div>
             )}
-            {reportStatus === "confirm" && <div className="flex flex-wrap items-center gap-2 text-sm">
-              <p>{t("Send a report to Community moderators?", "¿Enviar un reporte a los moderadores de Community?", "Enviar uma denúncia aos moderadores da Community?")}</p>
-              <button type="button" className="min-h-11 px-2 font-semibold text-destructive" onClick={async () => {
-                setReportStatus("sending");
-                try {
-                  const { error } = await supabase.from("community_reports").insert({
-                    reporter_id: userId, reported_user_id: selectedPerson, reason: "prayer_room_conduct",
-                  });
-                  setReportStatus(error ? "error" : "sent");
-                } catch { setReportStatus("error"); }
-              }}>{t("Send report", "Enviar reporte", "Enviar denúncia")}</button>
-            </div>}
-            {reportStatus === "sent" && <p role="status" className="text-sm">{t("Report sent", "Reporte enviado", "Denúncia enviada")}</p>}
-            {reportStatus === "error" && <p role="alert" className="text-sm text-destructive">{t("Could not send the report", "No se pudo enviar el reporte", "Não foi possível enviar a denúncia")}</p>}
-            <button type="button" className="min-h-11 px-2 text-sm" disabled={reportStatus === "sending" || blockStatus === "sending"} onClick={() => setSelectedPerson(undefined)}>
+            <button type="button" className="min-h-11 px-2 text-sm" onClick={() => setSelectedPerson(undefined)}>
               {t("Close", "Cerrar", "Fechar")}
             </button>
           </div>
@@ -1228,7 +1187,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
                 showReaction(userId, emoji);
                 void channel.current?.send({ type: "broadcast", event: "reaction", payload: { from: userId, emoji } });
               }}>{emoji}</button>)}
-            <button type="button" className="col-span-6 min-h-11 rounded-lg text-sm hover:bg-accent" onClick={() => setExtraReactions(value => !value)}>
+            <button type="button" className="col-span-6 min-h-11 rounded-lg text-sm text-popover-foreground hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground" onClick={() => setExtraReactions(value => !value)}>
               {extraReactions ? t("Back", "Volver", "Voltar") : t("More emojis", "Más emojis", "Mais emojis")}
             </button>
           </div>}
@@ -1247,7 +1206,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
                 : route.kind === "headphones" ? t("Headphones", "Auriculares", "Fones de ouvido")
                 : route.name;
               return <button type="button" key={route.id} onClick={() => void selectRoute(route.id)}
-                aria-pressed={routes.selected === route.id} className="flex min-h-11 w-full items-center gap-2 rounded-lg px-2 text-left hover:bg-accent">
+                aria-pressed={routes.selected === route.id} className="flex min-h-11 w-full items-center gap-2 rounded-lg px-2 text-left hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground">
                 <Icon size={17} className="shrink-0" aria-hidden="true" /><span className="min-w-0 flex-1">{title}</span>
                 {routes.selected === route.id && <Check size={17} aria-hidden="true" />}
               </button>;
@@ -1255,7 +1214,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
             {routeError && <p role="alert" className="px-2 text-destructive">{t("Audio output unavailable", "Salida de audio no disponible", "Saída de áudio indisponível")}</p>}
           </div>}
           <button type="button" className={control(menu === "reactions" ? activeTone : undefined)} disabled={!connected} aria-expanded={menu === "reactions"}
-            aria-label={t("Reactions", "Reacciones", "Reações")} onClick={() => setMenu(current => current === "reactions" ? null : "reactions")}><MoreHorizontal size={20} /></button>
+            aria-label={t("Reactions", "Reacciones", "Reações")} onClick={() => setMenu(current => current === "reactions" ? null : "reactions")}><Smile size={20} aria-hidden="true" /></button>
           <button type="button" className={control(routes?.selected === "speaker" || menu === "route" ? activeTone : undefined)} disabled={!connected || !nativePrayerAudio}
             aria-expanded={menu === "route"} aria-label={t("Audio output", "Salida de audio", "Saída de áudio")}
             onClick={() => { refreshRoutes(); setMenu(current => current === "route" ? null : "route"); }}><Volume2 size={19} /></button>

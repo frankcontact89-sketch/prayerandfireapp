@@ -69,7 +69,7 @@ function PrivateAudioTest() {
   }
 
   const authorized = access && owner === access.owner;
-  return <main className="mx-auto min-h-dvh max-w-lg space-y-7 px-6 pb-24 text-foreground" style={{ paddingTop: "max(2rem, env(safe-area-inset-top))" }}>
+  return <main className="mx-auto h-dvh max-w-lg space-y-7 overflow-y-auto bg-background px-6 pb-24 text-foreground" style={{ paddingTop: "max(2rem, env(safe-area-inset-top))" }}>
     <span hidden>{PRAYERS_INTERNAL_MARKER}</span>
     <header className="flex items-center gap-3">
       <img src="/prayer-fire-official-logo.webp" alt="" className="size-12 rounded-full" />

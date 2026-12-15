@@ -96,6 +96,23 @@ test("controlled build signs in only the owner; exact private room survives lang
       throw new Error((await page.locator("body").innerText()) + "\n" + JSON.stringify(calls) + "\n" + debug.join("\n"), { cause: error });
     });
     await page.goto(base + "/community?invite=outside");
+    const assertReadable = async element => {
+      const ratio = await element.evaluate(el => {
+        const color = v => v.match(/\d+(?:\.\d+)?/g).slice(0, 3).map(Number);
+        const luma = v => color(v).map(n => n/255).map(n => n <= .04045 ? n/12.92 : ((n+.055)/1.055)**2.4)
+          .reduce((a, v, k) => a + v * [.2126, .7152, .0722][k], 0);
+        const style = getComputedStyle(el);
+        const x = luma(style.color), y = luma(style.backgroundColor);
+        return (Math.max(x,y)+.05)/(Math.min(x,y)+.05);
+      });
+      assert.ok(ratio >= 4.5, "text and surface contrast must be at least 4.5:1");
+    };
+    await shown(button("Sign in"));
+    for (const mode of ["dark", "light"]) {
+      await page.emulateMedia({ colorScheme: mode });
+      await page.waitForFunction(mode => document.documentElement.classList.contains(mode), mode);
+      await assertReadable(page.locator("main"));
+    }
     await signIn("third@example.invalid");
     await shown(page.getByRole("alert"));
     assert.equal(calls.auth, 0);
@@ -106,6 +123,15 @@ test("controlled build signs in only the owner; exact private room survives lang
     assert.equal(calls.joins, 0, "no auto-join from a path or invite");
     await button("Open without notifying").click();
     await shown(button("Minimize call"));
+    await shown(page.getByText("Prayer in progress", { exact: true }));
+    await button("Reactions").click();
+    const more = button("More emojis");
+    await more.hover();
+    await page.waitForFunction(() => [...document.querySelectorAll("button")].some(el =>
+      el.textContent.trim() === "More emojis" && el.matches(":hover")));
+    await assertReadable(more);
+    await more.click();
+    await shown(button("Back"));
     await button("Minimize call").click();
     for (const [label, lang, back] of [
       ["Interface language", "es", "Volver a la llamada"],
