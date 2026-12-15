@@ -623,6 +623,18 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
         // Finish leaving the old channel before reading the current session.
         await channelClosed.current.catch(error => { console.warn('[voice-room] previous channel cleanup failed', error); });
         if (cancelled || generation.current !== thisGeneration) return;
+        // When Prayer Room was the last channel, removeChannel() resolves
+        // before the shared socket finishes closing. subscribe() cannot start
+        // a successor socket while the client is still disconnecting.
+        const socketCloseDeadline = Date.now() + 600;
+        while (supabase.realtime.isDisconnecting() && Date.now() < socketCloseDeadline) {
+          await new Promise(resolve => setTimeout(resolve, 25));
+          if (cancelled || generation.current !== thisGeneration) return;
+        }
+        if (supabase.realtime.isDisconnecting()) {
+          fail("REALTIME_SOCKET_STILL_CLOSING", true, "interrupted");
+          return;
+        }
         phase = "authentication";
         if (import.meta.env.VITE_PF_PRAYERS_INTERNAL === "1" && !prayersPolicy.allowsRoom(groupId, userId)) {
           fail("CONTROLLED_ROOM_DENIED", false, "denied");
@@ -819,7 +831,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
         fail(micDenied ? "MICROPHONE_PERMISSION_DENIED" : "ROOM_START_FAILED", false, micDenied ? "microphone" : "failure");
       }
     };
-    const stopOnOffline = () => fail("NETWORK_OFFLINE", true);
+    const stopOnOffline = () => fail("NETWORK_OFFLINE", true, "interrupted");
     window.addEventListener("offline", stopOnOffline);
     void start();
     return () => {

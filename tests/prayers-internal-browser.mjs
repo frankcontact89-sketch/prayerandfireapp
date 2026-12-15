@@ -28,10 +28,13 @@ test("controlled build signs in only the owner; exact private room survives lang
     const page = await browser.newPage({ serviceWorkers: "block", viewport: { width: 390, height: 844 } });
     const calls = { auth: 0, joins: 0, leaves: 0, rooms: 0, unexpected: [] };
     const debug = [];
+    const initialMicStates = [];
     const sentReactions = [];
     let roomSocket;
     await page.addInitScript(() => {
       window.fixtureMicrophoneRequests = 0;
+      window.fixtureOnline = true;
+      Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => window.fixtureOnline });
       Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
         configurable: true, value: () => {
           window.fixtureMicrophoneRequests++;
@@ -55,6 +58,7 @@ test("controlled build signs in only the owner; exact private room survives lang
           roomSocket = (kind, body) => socket.send(JSON.stringify(array ? [ref, null, topic, kind, body] : { join_ref: ref, ref: null, topic, event: kind, payload: body }));
         }
         if (event === "broadcast" && data?.event === "reaction") sentReactions.push(data.payload);
+        if (event === "presence" && topic === "realtime:voice-room:" + fixture.room && data?.event === "track") initialMicStates.push(data.payload?.muted);
         if (event === "phx_leave") calls.leaves++;
         if (!ref) return;
         const payload = { status: "ok", response: {} };
@@ -248,13 +252,34 @@ test("controlled build signs in only the owner; exact private room survives lang
     await shown(button("Return to call"));
     assert.equal(calls.joins, 1);
     assert.equal(calls.leaves, 0);
+    assert.ok(initialMicStates.length > 0 && initialMicStates.every(Boolean));
+
+    // Synthetic network loss; this does not exercise iPhone AVAudioSession.
+    const authBeforeReconnect = calls.auth;
+    await button("Return to call").click();
+    await page.evaluate(() => { window.fixtureOnline = false; window.dispatchEvent(new Event("offline")); });
+    await shown(page.getByText("Connection interrupted. Reconnecting…", { exact: true }));
+    assert.equal(calls.joins, 1, "cannot reconnect before the browser is online");
+    await page.evaluate(() => { window.fixtureOnline = true; window.dispatchEvent(new Event("online")); });
+    await shown(page.getByText("Prayer in progress", { exact: true }));
+    assert.equal(calls.joins, 2, "automatic recovery reconnects once");
+    assert.equal(calls.leaves, 1, "the obsolete private channel was released");
+    assert.equal(calls.auth, authBeforeReconnect, "recovery does not sign in again");
+    assert.equal(initialMicStates.at(-1), true, "the recovered connection starts muted");
+    assert.equal(await page.evaluate(() => window.fixtureMicrophoneRequests), 0);
+    assert.equal(await page.getByText("Connection interrupted. Reconnecting…", { exact: true }).count(), 0);
+    roomSocket("presence_state", { [fixture.guest]: { metas: [{ name: "Fixture guest", muted: true, phx_ref: "recovered-guest" }] } });
+    await shown(page.getByText(/2 participants/));
+    await button("Minimize call").click();
+    await shown(button("Return to call"));
+    assert.equal(calls.joins, 2, "minimizing the recovered room does not rejoin");
     await button("Leave call for me").click();
     await shown(button("Sign out"));
     invalidRoster = true;
     await page.reload();
     await shown(page.getByRole("alert"));
     assert.equal(await button("Open without notifying").count(), 0);
-    assert.equal(calls.joins, 1);
+    assert.equal(calls.joins, 2);
     assert.deepEqual(calls.unexpected, []);
   } finally { await browser.close(); }
 });
