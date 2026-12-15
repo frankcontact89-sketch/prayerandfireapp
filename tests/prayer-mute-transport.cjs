@@ -58,11 +58,18 @@ function client(name, frequency) {
 
 async function run({ log = true } = {}) {
   const reverse = process.env.PRAYER_TEST_REVERSE_ORDER === "1";
+  // Match the 1.1 client setup: a legacy peer pre-attaches its disabled mic.
+  // The current client reserves sendrecv and attaches only when unmuted.
+  const legacy = process.env.PRAYER_TEST_LEGACY_PEER ?? "";
+  assert.ok(["", "offerer", "answerer"].includes(legacy), "Unknown legacy peer selection");
   const alice = client(reverse ? "bob" : "alice", reverse ? 600 : 400);
   const bob = client(reverse ? "alice" : "bob", reverse ? 400 : 600);
   try {
     if (managedIce) assert.ok(usableTurnServers(managedIce.alice).length && usableTurnServers(managedIce.bob).length, "Missing fresh relay credentials");
-    const aliceSender = alice.peer.addTransceiver("audio", {direction:"sendrecv"}).sender;
+    const aliceSender = legacy === "offerer"
+      ? alice.peer.addTrack(alice.track)
+      : alice.peer.addTransceiver("audio", {direction:"sendrecv"}).sender;
+    if (legacy === "answerer") bob.peer.addTrack(bob.track);
     const bareOffer = await alice.peer.createOffer();
     assert.doesNotMatch(bareOffer.sdp, /a=candidate:/);
     const offer = await localAudioDescription(alice.peer, bareOffer);
@@ -71,7 +78,7 @@ async function run({ log = true } = {}) {
     assert.ok(/a=candidate:/.test(offer.sdp), "Missing offer ICE candidates");
     await bob.peer.setRemoteDescription(offer);
     const bobAudio = bob.peer.getTransceivers().find(tx => tx.receiver.track.kind === "audio");
-    bobAudio.direction = "sendrecv";
+    if (legacy !== "answerer") bobAudio.direction = "sendrecv";
     const answer = await localAudioDescription(bob.peer, await bob.peer.createAnswer());
     assert.ok(/a=candidate:/.test(answer.sdp), "Missing answer ICE candidates");
     await alice.peer.setRemoteDescription(answer);
@@ -84,8 +91,8 @@ async function run({ log = true } = {}) {
     assert.equal(alice.peer.connectionState, "connected");
     assert.equal(bob.peer.connectionState, "connected");
 
-    assert.ok(!aliceSender.track);
-    assert.ok(!bobAudio.sender.track);
+    assert.equal(aliceSender.track ?? null, legacy === "offerer" ? alice.track : null);
+    assert.equal(bobAudio.sender.track ?? null, legacy === "answerer" ? bob.track : null);
     const aliceTone = alice.tone.toString("hex");
     const bobTone = bob.tone.toString("hex");
     const push = (sender, index) => sender.track.writeRtp(new RtpPacket(new RtpHeader({
@@ -119,6 +126,10 @@ async function run({ log = true } = {}) {
       assert.equal(stats.selectedPair?.remote, relayOnly ? "relay" : "host");
       if (log) console.log(JSON.stringify(stats));
     }
+    // The mixed test reproduces the compatibility boundary. The baseline
+    // client retains its capture on mute, unlike the current implementation.
+    if (legacy) return;
+
     // A late speaker can mute and reacquire a fresh microphone while still
     // receiving the other speaker, without renegotiating the same call.
     const sdpBefore = [alice.peer.localDescription?.sdp, bob.peer.localDescription?.sdp];
