@@ -28,9 +28,6 @@ on:
 permissions:
   contents: read
 
-env:
-  PF_CODESPACE_QA_ORIGIN: https://reimagined-goldfish-69xw65vx9wxqc97r-18840.app.github.dev
-
 # Avoid simultaneous signed uploads competing for the same iOS project and Apple session.
 concurrency:
   group: prayer-fire-testflight-${{ github.ref }}
@@ -55,9 +52,13 @@ jobs:
       - name: Verify isolated HTTPS and the two-account Auth, Community, and Prayer Room test
         if: inputs.upload == true
         env:
-          PF_STAGE_URL: ${{ env.PF_CODESPACE_QA_ORIGIN }}
+          PF_STAGE_URL: ${{ vars.PF_STAGING_SUPABASE_URL }}
+          PF_STAGE_REF: ${{ vars.PF_STAGING_SUPABASE_REF }}
           PF_STAGE_KEY: ${{ secrets.PF_STAGING_SUPABASE_PUBLISHABLE_KEY }}
-        run: node scripts/testflight-codespace-readiness.mjs
+          PF_STAGE_QA_GROUP: ${{ vars.PF_STAGING_QA_GROUP_ID }}
+          PF_STAGE_QA_PASSWORD_A: ${{ secrets.PF_STAGING_QA_PASSWORD_A }}
+          PF_STAGE_QA_PASSWORD_B: ${{ secrets.PF_STAGING_QA_PASSWORD_B }}
+        run: node scripts/testflight-staging-auth.mjs
 
       - name: Check signing secrets are configured
         if: inputs.upload == true
@@ -321,23 +322,21 @@ jobs:
         env:
           VITE_PF_ISOLATED_STAGE: "1"
           PF_UPLOADING: ${{ inputs.upload }}
-          VITE_SUPABASE_URL: ${{ inputs.upload && env.PF_CODESPACE_QA_ORIGIN || 'https://pf-compile-only.invalid' }}
+          PF_STAGE_REF: ${{ vars.PF_STAGING_SUPABASE_REF }}
+          VITE_SUPABASE_URL: ${{ inputs.upload && vars.PF_STAGING_SUPABASE_URL || 'https://pf-compile-only.invalid' }}
           VITE_SUPABASE_PUBLISHABLE_KEY: ${{ inputs.upload && secrets.PF_STAGING_SUPABASE_PUBLISHABLE_KEY || 'sb_publishable_compile_only_fixture' }}
         run: |
           set -euo pipefail
-          node <<'JS'
-          const url = process.env.VITE_SUPABASE_URL;
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { assertStagingTarget } from './scripts/testflight-staging-auth.mjs';
+          const origin = process.env.VITE_SUPABASE_URL;
           const key = process.env.VITE_SUPABASE_PUBLISHABLE_KEY;
-          const fail = () => { throw Error('Missing or unsafe staging configuration'); };
-          let parsed;
-          try { parsed = new URL(url); } catch { fail(); }
-          if (url !== parsed.origin || parsed.protocol !== 'https:' || parsed.hostname.endsWith('.localhost') || parsed.hostname === 'localhost' || parsed.hostname.includes('xikmhnulxksadgvzajdk')) fail();
-          if (process.env.PF_UPLOADING === 'true' &&
-              (url !== process.env.PF_CODESPACE_QA_ORIGIN || parsed.port)) fail();
-          if (!key?.startsWith('sb_publishable_')) {
-            let role;
-            try { role = JSON.parse(Buffer.from(key.split('.')[1], 'base64url')).role; } catch { fail(); }
-            if (role !== 'anon') fail();
+          if (process.env.PF_UPLOADING === 'true') {
+            assertStagingTarget({ origin, ref: process.env.PF_STAGE_REF, key });
+          } else {
+            assert.equal(origin, 'https://pf-compile-only.invalid');
+            assert.equal(key, 'sb_publishable_compile_only_fixture');
           }
           JS
           echo "::add-mask::$VITE_SUPABASE_URL"
@@ -714,7 +713,7 @@ jobs:
       - name: Verify signed IPA is isolated and ready for internal TestFlight
         if: inputs.upload == true
         env:
-          STAGE_URL: ${{ env.PF_CODESPACE_QA_ORIGIN }}
+          STAGE_URL: ${{ vars.PF_STAGING_SUPABASE_URL }}
         run: |
           set -euo pipefail
           IPA_DIR="$(mktemp -d)"
@@ -755,8 +754,8 @@ jobs:
           assert options.get("destination") == "export"
           PY
           grep -RqF -- "$STAGE_URL" "$APP/public"
-          if grep -RqiE -- 'xikmhnulxksadgvzajdk|yecywtxbuhfukergbwfc' "$APP/public"; then
-            echo "::error::Production API identifier found in packaged web assets."
+          if grep -RqiE -- 'xikmhnulxksadgvzajdk|yecywtxbuhfukergbwfc|yufzlqcuvmirniruwyio|[.]app[.]github[.]dev' "$APP/public"; then
+            echo "::error::Production or temporary QA origin found in packaged web assets."
             exit 1
           fi
       - name: Recheck the approved TestFlight audience immediately before upload
@@ -850,9 +849,13 @@ jobs:
       - name: Recheck HTTPS and QA approval immediately before upload
         if: inputs.upload == true
         env:
-          PF_STAGE_URL: ${{ env.PF_CODESPACE_QA_ORIGIN }}
+          PF_STAGE_URL: ${{ vars.PF_STAGING_SUPABASE_URL }}
+          PF_STAGE_REF: ${{ vars.PF_STAGING_SUPABASE_REF }}
           PF_STAGE_KEY: ${{ secrets.PF_STAGING_SUPABASE_PUBLISHABLE_KEY }}
-        run: node scripts/testflight-codespace-readiness.mjs
+          PF_STAGE_QA_GROUP: ${{ vars.PF_STAGING_QA_GROUP_ID }}
+          PF_STAGE_QA_PASSWORD_A: ${{ secrets.PF_STAGING_QA_PASSWORD_A }}
+          PF_STAGE_QA_PASSWORD_B: ${{ secrets.PF_STAGING_QA_PASSWORD_B }}
+        run: node scripts/testflight-staging-auth.mjs
 
       - name: Upload to TestFlight
         if: inputs.upload == true

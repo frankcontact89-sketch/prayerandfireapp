@@ -4,17 +4,15 @@ import { pathToFileURL } from "node:url";
 const reserved = new Set([
   "xikmhnulxksadgvzajdk", // Prayer & Fire production
   "yecywtxbuhfukergbwfc", // Ministry websites
+  "yufzlqcuvmirniruwyio", // Legacy Prayer & Fire origin
   "mecpjpiujempaujuqyzy", "ceyybomfkjyqtjzozqoc",
   "shmedtifpiirlymeuukc", "oetqpcffhujurruxvffd", // Other existing projects
 ]);
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
-export async function verifyStaging({ origin, ref, key, group, passwordA, passwordB }, request = fetch) {
+export function assertStagingTarget({ origin, ref, key }) {
   assert.ok(/^[a-z0-9]{20}$/.test(ref) && !reserved.has(ref) &&
     origin === `https://${ref}.supabase.co`, "Expected the approved, separate Supabase HTTPS staging project");
-  assert.ok(uuid.test(group), "Private QA community group is not configured");
-  assert.ok(passwordA?.length >= 16 && passwordB?.length >= 16 && passwordA !== passwordB,
-    "Two independent synthetic QA credentials are required");
   if (!/^sb_publishable_[a-zA-Z0-9_-]{10,}$/.test(key)) {
     let valid = false;
     try {
@@ -23,6 +21,12 @@ export async function verifyStaging({ origin, ref, key, group, passwordA, passwo
     } catch {}
     assert.ok(valid, "Expected the staging publishable key or a matching anon key");
   }
+}
+export async function verifyStaging({ origin, ref, key, group, passwordA, passwordB }, request = fetch) {
+  assertStagingTarget({ origin, ref, key });
+  assert.ok(uuid.test(group), "Private QA community group is not configured");
+  assert.ok(passwordA?.length >= 16 && passwordB?.length >= 16 && passwordA !== passwordB,
+    "Two independent synthetic QA credentials are required");
   const call = async (path, { method = "GET", body, token } = {}) => {
     const url = new URL(path, origin);
     assert.ok(url.origin === origin, "Staging request origin mismatch");
@@ -38,6 +42,10 @@ export async function verifyStaging({ origin, ref, key, group, passwordA, passwo
     return response;
   };
   expectOk(await call("/auth/v1/health"), "External HTTPS health probe");
+  const roomControlsPath = "/rest/v1/rpc/prayer_room_controls";
+  const roomRequest = { method: "POST", body: { _room: group } };
+  const visitor = await call(roomControlsPath, roomRequest);
+  assert.ok([401, 403].includes(visitor.status), "Anonymous Prayer Room access was not rejected");
   const verifyAccount = async (email, password) => {
     const response = expectOk(await call("/auth/v1/token?grant_type=password", {
       method: "POST", body: { email, password },
@@ -51,6 +59,11 @@ export async function verifyStaging({ origin, ref, key, group, passwordA, passwo
         "/rest/v1/community_group_members?select=user_id&user_id=eq." + user.id + "&group_id=eq." + group,
         { token }), "Signed-in Community read").json();
       assert.ok(members.length === 1 && members[0].user_id === user.id, "Missing QA group membership");
+      const controls = await expectOk(await call(roomControlsPath, { ...roomRequest, token }),
+        "Authenticated private Prayer Room controls").json();
+      assert.ok(typeof controls?.admin === "boolean" && typeof controls?.moderator === "boolean" &&
+        Array.isArray(controls.removed_users) && !controls.removed_users.includes(user.id),
+        "The QA account could not participate in the private Prayer Room");
       return user.id;
     } finally {
       if (token) expectOk(await call("/auth/v1/logout?scope=local", { method: "POST", token }),
@@ -67,10 +80,10 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   try {
     await verifyStaging({ origin: e.PF_STAGE_URL, ref: e.PF_STAGE_REF, key: e.PF_STAGE_KEY,
       group: e.PF_STAGE_QA_GROUP, passwordA: e.PF_STAGE_QA_PASSWORD_A, passwordB: e.PF_STAGE_QA_PASSWORD_B });
-    console.log("PASS: public HTTPS, two distinct staging logins, and authenticated Community access.");
+    console.log("PASS: public HTTPS, two distinct staging logins, and authenticated private Community/Prayer Room access.");
   } catch {
     // No response bodies, network URLs, account identifiers or secret values in build logs.
-    console.error("FAIL: the staging HTTPS/Auth/Community release gate did not pass. No beta should be uploaded.");
+    console.error("FAIL: the staging HTTPS/Auth/Community/Prayer Room release gate did not pass. No beta should be uploaded.");
     process.exitCode = 1;
   }
 }
