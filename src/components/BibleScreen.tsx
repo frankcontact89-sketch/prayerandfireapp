@@ -58,7 +58,6 @@ const FAV_KEY = "pf_bible_favorites";
 const NOTES_KEY = "pf_bible_notes";
 const HIGHLIGHT_KEY = "pf_bible_highlights";
 const LANG_KEY = "pf_bible_lang";
-const APP_LANG_KEY = "pf_bible_last_app_lang";
 const MODE_KEY = "pf_bible_mode";
 const BOOK_KEY = "pf_bible_book";
 const CHAPTER_KEY = "pf_bible_chapter";
@@ -168,9 +167,7 @@ interface BibleScreenProps {
 export function BibleScreen({ t, language, initialRef, onInitialRefApplied, onExitToOrigin, onReadingChange }: BibleScreenProps & { onReadingChange?: (reading: boolean) => void } = {}) {
   const [translation, setTranslation] = useState(() => {
     const stored = localStorage.getItem(LANG_KEY);
-    const lastAppLanguage = localStorage.getItem(APP_LANG_KEY);
     const appTranslation = language ? APP_LANG_TO_BIBLE[language] : null;
-    if (appTranslation && lastAppLanguage !== language) return appTranslation;
     if (stored && TRANSLATIONS.some((x) => x.code === stored)) return stored;
     return appTranslation || "kjv";
   });
@@ -180,17 +177,17 @@ export function BibleScreen({ t, language, initialRef, onInitialRefApplied, onEx
   const bibleBookLanguage = BIBLE_TO_BOOK_LANG[translation] || "en";
   const bookName = (book: Book) => getLocalizedBookName(book.abbrev, book.name, bibleBookLanguage);
 
+  const interfaceLanguage = language === "es" || language === "pt" ? language : "en";
   const previousReadingLabel =
-    bibleBookLanguage === "es"
+    interfaceLanguage === "es"
       ? "Volver a la lectura"
-      : bibleBookLanguage === "pt"
+      : interfaceLanguage === "pt"
         ? "Voltar à leitura"
         : "Return to reading";
 
-  // All Bible-screen labels follow the selected Bible translation language,
-  // so switching the Bible to English/Portuguese also switches its UI text.
+  // Interface labels follow the app; Bible books, text and voice follow the reader selection.
   const tr = (k: string, fallback: string) => {
-    const dict = translations[bibleBookLanguage];
+    const dict = translations[interfaceLanguage];
     const v = dict?.[k];
     if (v) return v;
     if (!t) return fallback;
@@ -250,35 +247,28 @@ export function BibleScreen({ t, language, initialRef, onInitialRefApplied, onEx
   const isDay = mode === "day";
 
   useEffect(() => {
+    let cancelled = false;
     setLoading(true);
     const selected = TRANSLATIONS.find((item) => item.code === translation) || TRANSLATIONS[0];
 
     setLoadError(false);
     selected.loader()
       .then((data) => {
+        if (cancelled) return;
         setBooks(data);
         setBookIdx((prev) => Math.min(prev, data.length - 1));
         setLoading(false);
       })
       .catch((err) => {
+        if (cancelled) return;
         console.error("Bible translation could not be loaded", err);
         setLoadError(true);
         setLoading(false);
       });
 
     localStorage.setItem(LANG_KEY, translation);
+    return () => { cancelled = true; };
   }, [translation, reloadKey]);
-
-  useEffect(() => {
-    const appTranslation = language ? APP_LANG_TO_BIBLE[language] : null;
-    const previousAppLanguage = localStorage.getItem(APP_LANG_KEY);
-    if (appTranslation && previousAppLanguage !== language) {
-      setTranslation(appTranslation);
-      localStorage.setItem(APP_LANG_KEY, language);
-    }
-    // React only to a real app-language change. A manually selected Bible
-    // translation remains selected while the interface language is unchanged.
-  }, [language]);
 
   useEffect(() => {
     localStorage.setItem(MODE_KEY, mode);
@@ -965,7 +955,7 @@ export function BibleScreen({ t, language, initialRef, onInitialRefApplied, onEx
                     }
                   }}
                   className="text-[#E5BB70] shrink-0 min-w-[44px] min-h-[44px] flex items-center justify-center -ml-2"
-                  aria-label="Back"
+                  aria-label={tr("back", "Back")}
                 >
                   <ArrowLeft className="w-5 h-5" />
                 </button>
@@ -1230,7 +1220,10 @@ export function BibleScreen({ t, language, initialRef, onInitialRefApplied, onEx
                 <button
                   key={item.code}
                   onClick={() => {
-                    setTranslation(item.code);
+                    if (item.code !== translation) {
+                      pauseAudio();
+                      setTranslation(item.code);
+                    }
                     setShowLangPicker(false);
                   }}
                   className={`w-full text-left px-4 py-3 rounded-xl border ${

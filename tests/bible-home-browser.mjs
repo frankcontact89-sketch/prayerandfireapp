@@ -1,0 +1,81 @@
+// Run the full isolated web build. All non-fixture network requests are blocked.
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import test from "node:test";
+
+const require = createRequire(import.meta.url);
+const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright-core");
+const base = process.env.PF_TEST_URL || "http://127.0.0.1:4177";
+assert.equal(new URL(base).hostname, "127.0.0.1");
+
+test("changing app language preserves Bible translation and position; daily content is stable", async () => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || "/usr/bin/chromium", args: ["--no-sandbox"] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 375, height: 667 }, timezoneId: "America/New_York", serviceWorkers: "block" });
+    await page.clock.setFixedTime(new Date("2026-12-16T01:15:00Z")); // Still December 15 locally.
+    const uid = "70000000-0000-4000-8000-000000000017";
+    const user = { id: uid, email: "reading-fixture@example.invalid", aud: "authenticated", role: "authenticated" };
+    const exp = Math.floor(Date.parse("2026-12-16T01:15:00Z")/1000) + 7200;
+    const session = { user, access_token: "e30." + Buffer.from(JSON.stringify({ sub: uid, exp })).toString("base64url") + ".fixture", refresh_token: "fixture", expires_at: exp, expires_in: 7200, token_type: "bearer" };
+    await page.addInitScript(session => {
+      if (localStorage.getItem("sb-fixture-auth-token")) return;
+      localStorage.setItem("sb-fixture-auth-token", JSON.stringify(session));
+      localStorage.setItem("pf_bible_lang", "rvr");
+      localStorage.setItem("pf_bible_last_app_lang", "es");
+      localStorage.setItem("pf_bible_view", "verses");
+      localStorage.setItem("pf_bible_book", "0");
+      localStorage.setItem("pf_bible_chapter", "1");
+      localStorage.setItem("pf_bible_verse", "0");
+    }, session);
+    const verses = [0,1].map(n => ({ text_en: "Daily EN " + n, ref_en: "Ref " + n, text_es: "Diario ES " + n, ref_es: "Ref " + n, text_pt: "Diário PT " + n, ref_pt: "Ref " + n }));
+    await page.routeWebSocket("**/*", socket => socket.close());
+    await page.route("**/*", async route => {
+      const url = new URL(route.request().url());
+      if (url.origin === base) return route.continue();
+      if (url.hostname !== "fixture.invalid") return route.abort();
+      const key = url.pathname.split("/").pop();
+      const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "GET,HEAD,POST,OPTIONS" };
+      if (["OPTIONS","HEAD"].includes(route.request().method())) return route.fulfill({ status: 204, headers });
+      let json = key === "user" ? user : key === "profiles" ? [{ id: uid, username: "Reading fixture", avatar_url: null }] : key === "verses" ? verses : [];
+      if (Array.isArray(json) && route.request().headers().accept?.includes("vnd.pgrst.object")) json = json[0] ?? null;
+      return route.fulfill({ status: 200, headers, json });
+    });
+    const button = name => page.getByRole("button", { name, exact: true }).first();
+    const shown = locator => locator.waitFor({ timeout: 7000 }).catch(async error => {
+      throw new Error(await page.locator("body").innerText(), { cause: error });
+    });
+    const dailySlot = Math.floor(Date.parse("2026-12-15T00:00:00Z")/86400000) % 2;
+    await page.goto(base);
+    await shown(page.getByText('"Daily EN ' + dailySlot + '"', { exact: true }));
+    const prayerCard = page.locator("section").filter({ has: page.getByText("DAILY PRAYER", { exact: true }) });
+    const dailyPrayer = await prayerCard.innerText();
+    await button("Holy Bible").click();
+    await shown(page.getByRole("heading", { name: "Génesis 2", exact: true }));
+    await button("Menu").click();
+    await shown(button("Bible Translation · RVR"));
+    await button("Bible Translation · RVR").click();
+    await shown(button("Español | Reina-Valera 1960"));
+    await button("Español | Reina-Valera 1960").click();
+    await button("Home").click();
+    await shown(prayerCard);
+    assert.equal(await prayerCard.innerText(), dailyPrayer, "re-entering Home does not pick a different prayer");
+    for (const [currentProfile, currentLanguage, language, save, home, bible, title, ui, daily] of [
+      ["Profile", "Language", "Español", "Save Changes", "Inicio", "Santa Biblia", "Génesis 2", "Traducción Bíblica · RVR", "Diario ES "],
+      ["Perfil", "Idioma", "Português", "Guardar Cambios", "Início", "Bíblia Sagrada", "Génesis 2", "Tradução da Bíblia · RVR", "Diário PT "],
+    ]) {
+      await button(currentProfile).click();
+      await page.getByRole("button", { name: new RegExp(`^${currentLanguage} (EN|ES|PT)$`, "i") }).click({ timeout: 7000 });
+      await button(language).click();
+      await button(save).click();
+      await button(home).click();
+      await shown(page.getByText('"' + daily + dailySlot + '"', { exact: true }));
+      await button(bible).click();
+      await shown(page.getByRole("heading", { name: title, exact: true }));
+      await button("Menu").click();
+      await shown(button(ui));
+      await button(ui).click();
+      await button("Español | Reina-Valera 1960").click();
+    }
+    assert.deepEqual(await page.evaluate(() => [localStorage.getItem("pf_bible_lang"), localStorage.getItem("pf_bible_chapter")]), ["rvr","1"]);
+  } finally { await browser.close(); }
+});

@@ -1,3 +1,4 @@
+import { coalesceRefresh } from "./coalesceRefresh";
 import { createConversationMemory } from "./conversationMemory";
 import { ArrowLeft } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -34,6 +35,7 @@ function DirectMessagesView({ otherId, userId, name, language, onClose, inline =
   const [messages, setMessages] = useState<Message[]>(() => directMemory.read(userId, otherId) ?? []);
   const active = useRef(false);
   const seq = useRef(0);
+  const scheduleRefresh = useRef<(() => void) | null>(null);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [loadError, setLoadError] = useState(false);
@@ -54,16 +56,15 @@ function DirectMessagesView({ otherId, userId, name, language, onClose, inline =
       directMemory.write(userId, otherId, rows, epoch);
       setMessages(rows);
       const unread = data.filter(message => message.recipient_id === userId && !message.read_at).map(message => message.id);
-      if (unread.length) await supabase.from("community_direct_messages").update({ read_at: new Date().toISOString() }).in("id", unread);
+      if (unread.length) await supabase.from("community_direct_messages").update({ read_at: new Date().toISOString() })
+        .eq("recipient_id", userId).is("read_at", null).in("id", unread);
     }
   }, [userId, otherId]);
   useEffect(() => {
     active.current = true;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const schedule = () => {
-      if (!active.current || timer !== undefined) return;
-      timer = setTimeout(() => { timer = undefined; void load(); }, 32);
-    };
+    const history = coalesceRefresh(load, () => setLoadError(true));
+    const schedule = history.refresh;
+    scheduleRefresh.current = schedule;
     const changed = (payload: { new: Record<string, unknown> }) => {
       const row = payload.new;
       if ((row.sender_id === userId && row.recipient_id === otherId) ||
@@ -75,14 +76,15 @@ function DirectMessagesView({ otherId, userId, name, language, onClose, inline =
       .on("postgres_changes", { event: "UPDATE", schema: "public", table: "community_direct_messages", filter: `recipient_id=eq.${userId}` }, changed)
       .on("postgres_changes", { event: "UPDATE", schema: "public", table: "community_direct_messages", filter: `sender_id=eq.${userId}` }, changed)
       .subscribe(status => { if (status === "SUBSCRIBED") schedule(); });
-    void load();
+    void history.start();
     const refresh = () => { if (!document.hidden) schedule(); };
     document.addEventListener("visibilitychange", refresh);
     window.addEventListener("online", refresh);
     return () => {
       active.current = false;
       seq.current++;
-      clearTimeout(timer);
+      scheduleRefresh.current = null;
+      history.stop();
       document.removeEventListener("visibilitychange", refresh);
       window.removeEventListener("online", refresh);
       void supabase.removeChannel(channel);
@@ -99,17 +101,17 @@ function DirectMessagesView({ otherId, userId, name, language, onClose, inline =
     try {
       const { data, error } = await supabase.from("community_direct_messages").insert({ recipient_id: otherId, body }).select("*").single();
       if (!active.current || epoch !== directMemory.epoch()) return;
-      setSendError(!!error);
-      if (!error) {
-        setDraft("");
-        if (data?.id) {
-          // Render only after the server accepted the insert; don't wait for a second GET.
-          setMessages(current => current.some(row => row.id === data.id) ? current : [...current, data].slice(-50));
-          if (import.meta.env.VITE_PF_ISOLATED_STAGE !== "1") void supabase.functions.invoke("community-push", {
-            body: { kind: "direct_message", message_id: data.id },
-          }).catch(() => {});
-        }
-      }
+      const failed = !!error || !data?.id;
+      setSendError(failed);
+      if (failed || !data) return;
+      setDraft("");
+      // A history response begun before this insert cannot replace the confirmed row.
+      seq.current++;
+      setMessages(current => current.some(row => row.id === data.id) ? current : [...current, data].slice(-50));
+      scheduleRefresh.current?.();
+      if (import.meta.env.VITE_PF_ISOLATED_STAGE !== "1") void supabase.functions.invoke("community-push", {
+        body: { kind: "direct_message", message_id: data.id },
+      }).catch(() => {});
     } catch { setSendError(true); }
     finally { setSending(false); }
   };

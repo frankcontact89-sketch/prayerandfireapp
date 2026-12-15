@@ -130,7 +130,12 @@ test("Academy app opens and navigates linked enrollment, resolves media and relo
           export const supabase = { auth: {
             getSession: async () => ({data:{session:{access_token:${JSON.stringify(session)}}}}),
             getUser: async () => ({data:{user:{id:${JSON.stringify(appUser)}}}}),
-            onAuthStateChange: () => ({data:{subscription:{unsubscribe(){}}}})
+            onAuthStateChange: callback => {
+              const listeners = globalThis.fixtureAcademyAuth ||= new Set();
+              listeners.add(callback);
+              callback("INITIAL_SESSION", {user:{id:${JSON.stringify(appUser)}}});
+              return {data:{subscription:{unsubscribe(){listeners.delete(callback)}}}};
+            }
           }};
         ` }));
       } }],
@@ -152,6 +157,10 @@ test("Academy app opens and navigates linked enrollment, resolves media and relo
     assert.equal(document.querySelectorAll("video").length, 2);
     assert.equal(document.querySelector('a[href*="audio.wav"]').href, audioUrl);
     assert.equal(document.querySelector('input[type="password"]'), null);
+    for (const listener of globalThis.fixtureAcademyAuth) listener("SIGNED_IN", { user: { id: appUser } });
+    await sleep(40);
+    assert.equal(document.querySelector("video"), video, "same-account sign-in must keep playback mounted");
+    assert.equal(document.querySelector("h3")?.textContent, "Fixture first");
     video.currentTime = 31;
     video.dispatchEvent(new dom.window.Event("pause"));
     await until(() => rows.abba_lesson_progress.some(row => row.last_position_seconds === 31), "Playback position was not saved");
@@ -162,10 +171,14 @@ test("Academy app opens and navigates linked enrollment, resolves media and relo
     (await button("Previous lesson")).click();
     await until(() => document.body.textContent.includes("0:31"), "Saved position was not shown on return");
     assert.equal(document.body.textContent.includes("Fixture locked"), false);
+    for (const listener of globalThis.fixtureAcademyAuth) listener("SIGNED_OUT", null);
+    await until(() => !document.querySelector("video") && !document.querySelector('a[href*="audio.wav"]'),
+      "Signing out did not clear protected lesson media");
   } finally {
     ui?.unmount();
     dom.window.close();
     globalThis.fetch = originalFetch;
+    delete globalThis.fixtureAcademyAuth;
     delete globalThis.window;
     delete globalThis.document;
     await rm(dir, { recursive: true, force: true });

@@ -548,10 +548,10 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
   // Retry once the device regains internet connectivity, rather than requiring
   // the member to close and reopen the prayer room.
   useEffect(() => {
-    const retryWhenOnline = () => { if (failed || reconnectOnOnline.current) retryRef.current(); };
+    const retryWhenOnline = () => { if (reconnectOnOnline.current) retryRef.current(); };
     window.addEventListener("online", retryWhenOnline);
     return () => window.removeEventListener("online", retryWhenOnline);
-  }, [failed]);
+  }, []);
 
   useEffect(() => {
     const roomPeers = peers.current;

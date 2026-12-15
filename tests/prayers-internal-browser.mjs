@@ -45,6 +45,7 @@ test("controlled build signs in only the owner; exact private room survives lang
     page.on("pageerror", e => debug.push(e.message));
     page.on("console", m => { if (m.type() === "error" || m.type() === "warning") debug.push(m.text()); });
     let invalidRoster = false;
+    let denyRoom = false;
     await page.routeWebSocket("**/*", socket => {
       assert.equal(new URL(socket.url()).hostname, new URL(origin).hostname, "no other realtime backend");
       socket.onMessage(message => {
@@ -61,7 +62,9 @@ test("controlled build signs in only the owner; exact private room survives lang
         if (event === "presence" && topic === "realtime:voice-room:" + fixture.room && data?.event === "track") initialMicStates.push(data.payload?.muted);
         if (event === "phx_leave") calls.leaves++;
         if (!ref) return;
-        const payload = { status: "ok", response: {} };
+        const payload = event === "phx_join" && denyRoom
+          ? { status: "error", response: { reason: "permission denied" } }
+          : { status: "ok", response: {} };
         socket.send(JSON.stringify(array ? [joinRef, ref, topic, "phx_reply", payload] : { join_ref: joinRef, ref, topic, event: "phx_reply", payload }));
       });
     });
@@ -275,11 +278,23 @@ test("controlled build signs in only the owner; exact private room survives lang
     assert.equal(calls.joins, 2, "minimizing the recovered room does not rejoin");
     await button("Leave call for me").click();
     await shown(button("Sign out"));
+    denyRoom = true;
+    await button("Open without notifying").click();
+    await shown(page.getByText("Room access denied", { exact: true }));
+    assert.equal(calls.joins, 3);
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await page.waitForTimeout(500);
+    assert.equal(calls.joins, 3, "a restored network must not retry an explicit access denial");
+    denyRoom = false;
+    await button("Retry connection").click();
+    await shown(page.getByText("Prayer in progress", { exact: true }));
+    assert.equal(calls.joins, 4, "explicit retry can re-enter after authorization is restored");
+    await button("Leave call for me").click();
     invalidRoster = true;
     await page.reload();
     await shown(page.getByRole("alert"));
     assert.equal(await button("Open without notifying").count(), 0);
-    assert.equal(calls.joins, 2);
+    assert.equal(calls.joins, 4);
     assert.deepEqual(calls.unexpected, []);
   } finally { await browser.close(); }
 });

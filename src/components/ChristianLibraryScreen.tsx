@@ -207,6 +207,9 @@ export function AbbaAcademyPortalScreen({ onBack, language }: { onBack: () => vo
   const [lessonContentLoading, setLessonContentLoading] = useState(false);
   const [mediaRetry, setMediaRetry] = useState(0);
   const lastPositionSent = useRef<Record<string, number>>({});
+  const academyAccount = useRef<string | null>();
+  const accessRequest = useRef<AbortController>();
+  const contentRequest = useRef<AbortController>();
 
   useEffect(() => {
     let mounted = true;
@@ -240,7 +243,12 @@ export function AbbaAcademyPortalScreen({ onBack, language }: { onBack: () => vo
 
 
   useEffect(() => {
+    if (academyAccount.current === null) {
+      setLoading(false);
+      return;
+    }
     const controller = new AbortController();
+    accessRequest.current = controller;
     // Keep the current authorized lesson visible during routine refreshes.
     // Account changes explicitly clear access in the auth listener below.
     setLoading(true);
@@ -270,17 +278,33 @@ export function AbbaAcademyPortalScreen({ onBack, language }: { onBack: () => vo
   }, [retry, sessionRevision]);
 
   useEffect(() => {
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
-      if (event === "SIGNED_IN" || event === "SIGNED_OUT" || event === "USER_UPDATED") {
-        setAccess({ status: "unavailable" });
-        setSelectedCourse(null);
-        setSelectedLesson(null);
-        setSessionRevision((value) => value + 1);
-      } else if (event === "TOKEN_REFRESHED") {
-        // Refresh authorized Academy data without losing the course selection.
-        // The request effect aborts any in-flight request from the old token.
-        setSessionRevision((value) => value + 1);
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      const nextAccount = session?.user?.id ?? null;
+      if (event === "INITIAL_SESSION") {
+        academyAccount.current = nextAccount;
+        return;
       }
+      if (event !== "SIGNED_IN" && event !== "SIGNED_OUT" &&
+          event !== "USER_UPDATED" && event !== "TOKEN_REFRESHED") return;
+
+      // The auth client may emit SIGNED_IN again for the same active account.
+      // This is not a change of student and must not close the lesson.
+      if (nextAccount === academyAccount.current) {
+        if (nextAccount && event !== "SIGNED_IN") setSessionRevision(value => value + 1);
+        return;
+      }
+      academyAccount.current = nextAccount;
+      accessRequest.current?.abort();
+      contentRequest.current?.abort();
+      lastPositionSent.current = {};
+      setLessonContent(null);
+      setLessonContentLoading(false);
+      setAccess({ status: "unavailable" });
+      setSelectedCourse(null);
+      setSelectedLesson(null);
+      setCompletionError(false);
+      setSavingCompletion(false);
+      setSessionRevision(value => value + 1);
     });
     return () => subscription.unsubscribe();
   }, []);
@@ -310,6 +334,7 @@ export function AbbaAcademyPortalScreen({ onBack, language }: { onBack: () => vo
 
   useEffect(() => {
     const controller = new AbortController();
+    contentRequest.current = controller;
     setLessonContent(null);
     if (access.status !== "enrolled" || !selectedLesson ||
         !access.lessons.some(lesson => lesson.id === selectedLesson)) {

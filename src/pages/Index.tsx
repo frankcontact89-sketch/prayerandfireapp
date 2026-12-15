@@ -36,6 +36,7 @@ import { getLastReadAtMs, setLastReadAtNow } from "@/lib/notifications-last-seen
 import realisticFlame from "@/assets/realistic-flame.png";
 
 import { useAppLanguage } from "@/lib/app-language";
+import { calendarDayNumber, localCalendarDay } from "@/lib/calendar-day";
 
 const dailyContent = [
   {
@@ -192,28 +193,21 @@ const dailyContent = [
   },
 ];
 
-function getFreshVerseIndex() {
-  const lastIndex = Number(localStorage.getItem("pf_last_verse_index") || "-1");
-  let nextIndex = Math.floor(Math.random() * dailyContent.length);
-
-  if (dailyContent.length > 1) {
-    while (nextIndex === lastIndex) {
-      nextIndex = Math.floor(Math.random() * dailyContent.length);
-    }
-  }
-
-  localStorage.setItem("pf_last_verse_index", String(nextIndex));
-  return nextIndex;
-}
+type DailyVerseRow = {
+  text_en: string | null; ref_en: string | null;
+  text_es: string | null; ref_es: string | null;
+  text_pt: string | null; ref_pt: string | null;
+};
 
 function HomeScreen({ t, language }: { t: (k: any) => string; language: string }) {
   const brandLogo = useBrandLogo();
-  const [verseIndex] = useState(() => getFreshVerseIndex());
+  const day = calendarDayNumber(localCalendarDay());
+  const verseIndex = day % dailyContent.length;
   const safeLang = language === "es" || language === "pt" ? language : "en";
   const fallback = (dailyContent[verseIndex] as any)[safeLang] || dailyContent[verseIndex].en;
   // Verse of the day is managed in the admin panel (verses table); the bundled
   // list is only a fallback when the table is empty or unreachable (offline).
-  const [dbVerse, setDbVerse] = useState<{ verse: string; ref: string } | null>(null);
+  const [dbVerses, setDbVerses] = useState<DailyVerseRow[]>([]);
 
   useEffect(() => {
     let cancelled = false;
@@ -225,12 +219,7 @@ function HomeScreen({ t, language }: { t: (k: any) => string; language: string }
           .eq("is_active", true)
           .order("order_index", { ascending: true });
         if (error) throw error;
-        if (cancelled || !data?.length) return;
-        const dayIndex = Math.floor(Date.now() / 86400000) % data.length;
-        const row: any = data[dayIndex];
-        const text = row[`text_${safeLang}`] || row.text_en;
-        const ref = row[`ref_${safeLang}`] || row.ref_en;
-        if (text) setDbVerse({ verse: text, ref: ref || "" });
+        if (!cancelled && data?.length) setDbVerses(data);
       } catch (err) {
         console.error("Verse of the day could not be loaded", err);
       }
@@ -238,9 +227,11 @@ function HomeScreen({ t, language }: { t: (k: any) => string; language: string }
     return () => {
       cancelled = true;
     };
-  }, [safeLang]);
+  }, []);
 
-  const today = dbVerse ? { ...fallback, verse: dbVerse.verse, ref: dbVerse.ref } : fallback;
+  const row = dbVerses.length ? dbVerses[day % dbVerses.length] : undefined;
+  const verse = row?.[`text_${safeLang}`] || row?.text_en;
+  const today = verse ? { ...fallback, verse, ref: row?.[`ref_${safeLang}`] || row?.ref_en || "" } : fallback;
 
   const labels: any = {
     en: {
