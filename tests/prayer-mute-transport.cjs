@@ -15,6 +15,8 @@ const { localAudioDescription, audioTransportStats, usableTurnServers } = requir
   "../src/components/community/prayerAudioTransport.ts",
 );
 
+const { attachPrayerCapture } = require("../src/components/community/prayerCaptureSender.ts");
+
 const credentialsPath = process.env.PRAYER_TEST_ICE_FILE;
 const managedIce = credentialsPath ? JSON.parse(require("node:fs").readFileSync(credentialsPath, "utf8")) : null;
 const turnUrl = process.env.PRAYER_TEST_TURN_URL;
@@ -55,8 +57,9 @@ function client(name, frequency) {
 }
 
 async function run({ log = true } = {}) {
-  const alice = client("alice", 400);
-  const bob = client("bob", 600);
+  const reverse = process.env.PRAYER_TEST_REVERSE_ORDER === "1";
+  const alice = client(reverse ? "bob" : "alice", reverse ? 600 : 400);
+  const bob = client(reverse ? "alice" : "bob", reverse ? 400 : 600);
   try {
     if (managedIce) assert.ok(usableTurnServers(managedIce.alice).length && usableTurnServers(managedIce.bob).length, "Missing fresh relay credentials");
     const aliceSender = alice.peer.addTransceiver("audio", {direction:"sendrecv"}).sender;
@@ -83,14 +86,28 @@ async function run({ log = true } = {}) {
 
     assert.ok(!aliceSender.track);
     assert.ok(!bobAudio.sender.track);
-    await aliceSender.replaceTrack(alice.track);
-    await bobAudio.sender.replaceTrack(bob.track);
-    for (let index = 0; index < 64; index++) {
-      for (const sender of [alice, bob]) {
-        sender.track.writeRtp(new RtpPacket(new RtpHeader({
-          payloadType: 0, sequenceNumber: index, timestamp: index * 160,
-        }), sender.tone));
-      }
+    const aliceTone = alice.tone.toString("hex");
+    const bobTone = bob.tone.toString("hex");
+    const push = (sender, index) => sender.track.writeRtp(new RtpPacket(new RtpHeader({
+      payloadType: 0, sequenceNumber: index, timestamp: index * 160,
+    }), sender.tone));
+
+    // Francisco can be heard first while Aline remains a listener.
+    await attachPrayerCapture(alice.peer, alice.track);
+    assert.equal(aliceSender.track, alice.track);
+    for (let index = 0; index < 20; index++) {
+      push(alice, index);
+      await sleep(20);
+    }
+    assert.ok(bob.received.has(aliceTone), "The listener receives the first speaker");
+    assert.ok(!alice.received.has(bobTone), "A muted listener must not transmit");
+
+    // Aline taps her mic after ICE is established: use the app's real
+    // sender helper and verify packets in the original missing direction.
+    await attachPrayerCapture(bob.peer, bob.track);
+    assert.equal(bobAudio.sender.track, bob.track);
+    for (let index = 20; index < 84; index++) {
+      for (const sender of [alice, bob]) push(sender, index);
       await sleep(20);
     }
     for (const [receiver, sender] of [[alice, bob], [bob, alice]]) {
@@ -102,7 +119,7 @@ async function run({ log = true } = {}) {
       assert.equal(stats.selectedPair?.remote, relayOnly ? "relay" : "host");
       if (log) console.log(JSON.stringify(stats));
     }
-    await aliceSender.replaceTrack(null);
+    await attachPrayerCapture(alice.peer, null);
     alice.track.stop();
     assert.ok(!aliceSender.track, "Mute detaches the sending track");
     assert.equal(bobAudio.sender.track, bob.track, "Mute preserves the remote participant's sender");

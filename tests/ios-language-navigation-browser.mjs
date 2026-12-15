@@ -27,6 +27,12 @@ test("English → Spanish → Portuguese → English retains QA profile, groups,
     }, session);
     const activity = { joins: 0, leaves: 0, auth: 0, profiles: 0, denied: false };
     const ownJoins = new Set();
+    let persistedName = "QA Stable Profile";
+    let rejectProfileWrites = false;
+    let profileWrites = 0;
+    let phoneWrites = 0;
+    let rejectProfileReads = false;
+    let profileInserts = 0;
     await page.routeWebSocket("wss://fixture.invalid/**", socket => {
       socket.onMessage(message => {
         if (typeof message !== "string") return;
@@ -49,9 +55,20 @@ test("English → Spanish → Portuguese → English retains QA profile, groups,
       if (url.hostname !== "fixture.invalid") return route.abort();
       const path = url.pathname.split("/").pop();
       const method = route.request().method();
-      const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "GET,HEAD,POST,OPTIONS", "access-control-expose-headers": "content-range", "content-range": "0-0/1" };
+      const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "GET,HEAD,POST,PATCH,DELETE,OPTIONS", "access-control-expose-headers": "content-range", "content-range": "0-0/1" };
       if (method === "OPTIONS") return route.fulfill({ status: 204, headers });
-      const profile = { id: uid, username: "QA Stable Profile", email: user.email, avatar_url: null };
+      if (path === "profiles" && method === "POST") profileInserts++;
+      if (path === "profiles" && method === "GET" && rejectProfileReads) {
+        return route.fulfill({ status: 503, headers, json: { message: "fixture profile unavailable" } });
+      }
+      if (path === "profiles" && method === "PATCH") {
+        assert.equal(url.searchParams.get("id"), `eq.${uid}`);
+        profileWrites++;
+        if (rejectProfileWrites) return route.fulfill({ status: 406, headers, json: { code: "PGRST116", message: "No rows updated" } });
+        persistedName = route.request().postDataJSON().username;
+      }
+      if (path === "user_phone_numbers" && !["GET", "HEAD"].includes(method)) phoneWrites++;
+      const profile = { id: uid, username: persistedName, email: user.email, avatar_url: null };
       const group = { id: gid, name: "QA Stable Group", description: "QA only", updated_at: "2026-12-15T12:00:00Z", created_by: uid };
       const rows = {
         user, profiles: [profile],
@@ -125,6 +142,57 @@ test("English → Spanish → Portuguese → English retains QA profile, groups,
     await button("Try again").click();
     await shown(page.getByText("QA Stable Group", { exact: true }));
     assert.equal(activity.joins, 1);
+
+    await page.getByRole("button", { name: /^(Back|Volver|Voltar|Atrás)$/ }).click();
+    rejectProfileReads = true;
+    await button("Profile").click();
+    await shown(page.getByText("Could not load your profile.", { exact: false }));
+    assert.equal(profileInserts, 0, "temporary profile read error must not create a profile");
+    assert.equal(await button("Save Changes").isEnabled(), false);
+    rejectProfileReads = false;
+    await button("Try again").click();
+    await button("Save Changes").waitFor({ state: "visible" });
+    await page.getByRole("textbox").first().fill("QA saved profile");
+    await button("Save Changes").click();
+    await shown(page.getByText(/Profile updated/i).last());
+    assert.equal(persistedName, "QA saved profile");
+    assert.equal(profileWrites, 1);
+    assert.equal(phoneWrites, 0, "saving a name must not delete an unchanged phone record");
+    await page.reload();
+    await button("Profile").click();
+    await page.waitForFunction(() => [...document.querySelectorAll("input")].some(input => input.value === "QA saved profile"));
+    rejectProfileWrites = true;
+    await page.getByRole("textbox").first().fill("Failed update");
+    await button("Save Changes").click();
+    await shown(page.getByText("No rows updated", { exact: true }).last());
+    assert.equal(persistedName, "QA saved profile");
+    assert.equal(phoneWrites, 0);
+    const signIn = await browser.newPage({ viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
+    let signInAttempts = 0;
+    await signIn.route("**/*", async route => {
+      const url = new URL(route.request().url());
+      if (url.origin === base) return route.continue();
+      if (url.hostname !== "fixture.invalid") return route.abort();
+      const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "GET,POST,OPTIONS" };
+      if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+      if (url.pathname.endsWith("/signup")) throw new Error("Isolated app must not call public signup");
+      if (url.pathname.endsWith("/token") && ++signInAttempts === 1) {
+        return route.fulfill({ status: 404, headers, json: { message: "Fixture unavailable" } });
+      }
+      const json = url.pathname.endsWith("/token") ? session : url.pathname.endsWith("/user") ? user : [];
+      return route.fulfill({ status: 200, headers, json });
+    });
+    await signIn.goto(base);
+    const signInButton = signIn.getByRole("button", { name: "Sign In", exact: true });
+    await signInButton.waitFor({ state: "visible" });
+    assert.equal(await signIn.getByRole("button", { name: /create account|sign up/i }).count(), 0);
+    await signIn.locator('input[type="email"]').fill(user.email);
+    await signIn.locator('input[type="password"]').fill("fixture-password");
+    await signInButton.click();
+    await signIn.getByRole("alert").getByText(/Cannot reach the sign-in server/).waitFor({ state: "visible" });
+    await signInButton.click();
+    await signIn.getByRole("button", { name: "Community", exact: true }).waitFor({ state: "visible" });
+    assert.equal(signInAttempts, 2);
   } finally {
     await browser.close();
   }

@@ -61,25 +61,36 @@ export function SettingsScreen({
   const [phonePanelOpen, setPhonePanelOpen] = useState(false);
   const [countryCode, setCountryCode] = useState(DEFAULT_COUNTRY_CODE);
   const [userId, setUserId] = useState<string | null>(null);
+  const [profileLoadFailed, setProfileLoadFailed] = useState(false);
+  const [profileLoadAttempt, setProfileLoadAttempt] = useState(0);
+  const [profileReady, setProfileReady] = useState(false);
+  const persistedPhone = useRef<{ phone: string; phone_private: boolean; discoverable: boolean } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     let cancelled = false;
+    setProfileReady(false);
+    setProfileLoadFailed(false);
+    setUserId(null);
+    persistedPhone.current = null;
+    if (isGuest) return;
     (async () => {
       try {
-        const { data: { user } } = await supabase.auth.getUser();
-        if (!user || cancelled) return;
-        setUserId(user.id);
-        const { data: profile } = await supabase
+        const { data: { user }, error: sessionError } = await supabase.auth.getUser();
+        if (cancelled) return;
+        if (sessionError || !user) throw sessionError ?? new Error("No authenticated session");
+        const { data: profile, error: profileError } = await supabase
           .from("profiles")
           .select("username, avatar_url, email")
           .eq("id", user.id)
           .maybeSingle();
 
+        if (profileError) throw profileError;
+        if (cancelled) return;
         let currentProfile = profile;
         if (!currentProfile) {
-          const { data: inserted } = await supabase
+          const { data: inserted, error: insertError } = await supabase
             .from("profiles")
             .insert({
               id: user.id,
@@ -88,6 +99,7 @@ export function SettingsScreen({
             })
             .select("username, avatar_url, email")
             .single();
+          if (insertError) throw insertError;
           currentProfile = inserted;
         }
 
@@ -96,28 +108,30 @@ export function SettingsScreen({
         const nextAvatar = currentProfile.avatar_url ? `${currentProfile.avatar_url}?t=${Date.now()}` : null;
         setProfileImage(nextAvatar);
         onProfileUpdated?.(nextAvatar);
-        const { data: phoneRow } = await supabase
+        const { data: phoneRow, error: phoneLoadError } = await supabase
           .from("user_phone_numbers")
           .select("phone, phone_private, discoverable")
           .eq("user_id", user.id)
           .maybeSingle();
-        if (!cancelled && phoneRow) {
-          setPhone(phoneRow.phone || "");
-          setPhonePrivate(phoneRow.phone_private !== false);
-          setPhoneDiscoverable(phoneRow.discoverable === true);
-        }
-      } catch (error) {
-        console.error("Error loading profile:", error);
+        if (phoneLoadError) throw phoneLoadError;
+        if (cancelled) return;
+        persistedPhone.current = phoneRow;
+        setPhone(phoneRow?.phone || "");
+        setPhonePrivate(phoneRow?.phone_private !== false);
+        setPhoneDiscoverable(phoneRow?.discoverable === true);
+        setUserId(user.id);
+        setProfileReady(true);
+      } catch {
+        if (!cancelled) setProfileLoadFailed(true);
       }
     })();
     return () => { cancelled = true; };
-  }, [userEmail, userName, onProfileUpdated]);
+  }, [userEmail, userName, onProfileUpdated, isGuest, profileLoadAttempt]);
 
   const uploadAvatar = async (file: File) => {
     if (!userId || !file) return;
     try {
       setSavingProfile(true);
-      try { setProfileImage(URL.createObjectURL(file)); } catch {}
 
       const safeName = file.name || `photo-${Date.now()}.jpg`;
       const fileExt = (safeName.split(".").pop() || "jpg").toLowerCase();
@@ -128,7 +142,7 @@ export function SettingsScreen({
       if (uploadError) throw uploadError;
 
       const { data: { publicUrl } } = supabase.storage.from("avatars").getPublicUrl(fileName);
-      const { error: updateError } = await supabase.from("profiles").update({ avatar_url: publicUrl }).eq("id", userId);
+      const { error: updateError } = await supabase.from("profiles").update({ avatar_url: publicUrl }).eq("id", userId).select("avatar_url").single();
       if (updateError) throw updateError;
 
       const nextAvatar = `${publicUrl}?t=${Date.now()}`;
@@ -316,7 +330,7 @@ export function SettingsScreen({
     if (!userId) return;
     try {
       setSavingProfile(true);
-      const { error } = await supabase.from("profiles").update({ avatar_url: null }).eq("id", userId);
+      const { error } = await supabase.from("profiles").update({ avatar_url: null }).eq("id", userId).select("id").single();
       if (error) throw error;
       setProfileImage(null);
       onProfileUpdated?.(null);
@@ -334,22 +348,25 @@ export function SettingsScreen({
       setSavingProfile(true);
       const nextName = profileName.replace(/\s+/g, " ").trim();
       if (nextName.length < 2 || nextName.length > 40) throw new Error(L(language, "Your display name must be between 2 and 40 characters.", "Tu nombre debe tener entre 2 y 40 caracteres.", "Seu nome deve ter entre 2 e 40 caracteres."));
-      setProfileName(nextName);
-      const { error } = await supabase.from("profiles").update({ username: nextName }).eq("id", userId);
-      if (error) throw error;
       const raw = phone.trim();
-      if (!raw) {
-        const { error: delError } = await supabase.from("user_phone_numbers").delete().eq("user_id", userId);
-        if (delError) throw delError;
-      } else {
-        const e164 = toE164(raw, countryCode);
-        if (!e164) throw new Error(L(language, "Enter a valid phone number with country code.", "Introduce un número de teléfono válido con código de país.", "Digite um número de telefone válido com código do país."));
+      const e164 = raw ? toE164(raw, countryCode) : null;
+      if (raw && !e164) throw new Error(L(language, "Enter a valid phone number with country code.", "Introduce un número de teléfono válido con código de país.", "Digite um número de telefone válido com código do país."));
+      const previous = persistedPhone.current;
+      const nextPhone = e164 ? { phone: e164, phone_private: phonePrivate, discoverable: phoneDiscoverable } : null;
+      if (nextPhone && (!previous || Object.keys(nextPhone).some(key => nextPhone[key as keyof typeof nextPhone] !== previous[key as keyof typeof nextPhone]))) {
+        const { error } = await supabase.from("user_phone_numbers")
+          .upsert({ user_id: userId, ...nextPhone }, { onConflict: "user_id" }).select("user_id").single();
+        if (error) throw error;
+        persistedPhone.current = nextPhone;
         setPhone(e164);
-        const { error: phoneError } = await supabase
-          .from("user_phone_numbers")
-          .upsert({ user_id: userId, phone: e164, phone_private: phonePrivate, discoverable: phoneDiscoverable }, { onConflict: "user_id" });
-        if (phoneError) throw phoneError;
+      } else if (!nextPhone && previous) {
+        const { error } = await supabase.from("user_phone_numbers").delete().eq("user_id", userId).select("user_id").single();
+        if (error) throw error;
+        persistedPhone.current = null;
       }
+      const { error } = await supabase.from("profiles").update({ username: nextName }).eq("id", userId).select("id").single();
+      if (error) throw error;
+      setProfileName(nextName);
       toast({ title: t("success"), description: t("profileUpdated") });
     } catch (error: any) {
       toast({ title: t("error"), description: error?.message || t("couldNotSaveChanges"), variant: "destructive" });
@@ -406,7 +423,7 @@ export function SettingsScreen({
                 onChange={(e) => setProfileName(e.target.value)}
                 placeholder={t("name")}
                 maxLength={40}
-                disabled={savingProfile}
+                disabled={savingProfile || !profileReady}
                 className="mt-2 h-10"
               />
             </div>
@@ -447,7 +464,7 @@ export function SettingsScreen({
                   <select
                     value={countryCode}
                     onChange={(e) => setCountryCode(e.target.value)}
-                    disabled={savingProfile}
+                    disabled={savingProfile || !profileReady}
                     aria-label={L(language, "Country code", "Código de país", "Código do país")}
                     className="h-11 rounded-xl border border-border bg-background px-3 text-sm text-white"
                   >
@@ -458,7 +475,7 @@ export function SettingsScreen({
                     onChange={(e) => setPhone(e.target.value)}
                     inputMode="tel"
                     placeholder={L(language, "Enter phone number", "Escribe tu número", "Digite seu número")}
-                    disabled={savingProfile}
+                    disabled={savingProfile || !profileReady}
                     className="h-11 flex-1 rounded-xl"
                   />
                 </div>
@@ -509,21 +526,29 @@ export function SettingsScreen({
           </div>
 
           <div className="grid grid-cols-2 gap-2">
-            <Button type="button" variant="outline" onClick={handleTakePhoto} disabled={savingProfile} className="h-11 gap-2">
+            <Button type="button" variant="outline" onClick={handleTakePhoto} disabled={savingProfile || !profileReady} className="h-11 gap-2">
               <Camera className="h-4 w-4" />
               {t("takePhoto")}
             </Button>
-            <Button type="button" variant="outline" onClick={handleUploadPhoto} disabled={savingProfile} className="h-11 gap-2">
+            <Button type="button" variant="outline" onClick={handleUploadPhoto} disabled={savingProfile || !profileReady} className="h-11 gap-2">
               <Upload className="h-4 w-4" />
               {t("uploadPhoto")}
             </Button>
             {profileImage && (
-              <Button type="button" variant="outline" onClick={handleRemovePhoto} disabled={savingProfile} className="h-11 gap-2 border-destructive/40 text-destructive hover:bg-destructive/10">
+              <Button type="button" variant="outline" onClick={handleRemovePhoto} disabled={savingProfile || !profileReady} className="h-11 gap-2 border-destructive/40 text-destructive hover:bg-destructive/10">
                 <Trash2 className="h-4 w-4" />
                 {L(language, "Remove Photo", "Eliminar foto", "Remover foto")}
               </Button>
             )}
-            <Button type="button" onClick={handleSaveProfile} disabled={savingProfile} className="h-11 gap-2">
+            {profileLoadFailed && (
+              <div role="alert" className="text-sm text-destructive">
+                {L(language, "Could not load your profile.", "No se pudo cargar tu perfil.", "Não foi possível carregar seu perfil.")}
+                <Button type="button" variant="link" onClick={() => setProfileLoadAttempt((value) => value + 1)}>
+                  {L(language, "Try again", "Reintentar", "Tentar novamente")}
+                </Button>
+              </div>
+            )}
+            <Button type="button" onClick={handleSaveProfile} disabled={savingProfile || !profileReady} className="h-11 gap-2">
               {savingProfile ? t("saving") : t("saveChanges")}
             </Button>
           </div>

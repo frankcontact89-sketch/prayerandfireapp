@@ -107,6 +107,7 @@ export function SignInScreen({ setUser, t, currentLanguage = "en", authRestoreFa
   };
 
   const handleSignUp = async () => {
+    if (isIsolatedAuth) return;
     const validationError = validateCredentials();
     if (validationError) return showError(validationError);
 
@@ -170,7 +171,8 @@ export function SignInScreen({ setUser, t, currentLanguage = "en", authRestoreFa
       }
     } catch (error: any) {
       if (/email not confirmed/i.test(error?.message || "")) setAwaitingConfirmation(true);
-      showError(describeError(error));
+      // An isolated gateway may return a proxy 404 when the lab is asleep.
+      showError(isIsolatedAuth && error?.status === 404 ? connectionError : describeError(error));
     } finally {
       setLoading(false);
     }
@@ -296,7 +298,7 @@ export function SignInScreen({ setUser, t, currentLanguage = "en", authRestoreFa
             {loading ? t("loading") : isForgotUsername ? t("findUsername") : isForgotPassword ? t("send") : isSignUp ? t("signup") : t("signin")}
           </Button>
 
-          {!isForgotPassword && !isForgotUsername && (
+          {!isIsolatedAuth && !isForgotPassword && !isForgotUsername && (
             <Button
               variant="outline"
               onClick={() => {

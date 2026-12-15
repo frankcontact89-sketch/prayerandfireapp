@@ -8,11 +8,12 @@ const source = await readFile("src/lib/push.ts", "utf8");
 const js = stripTypeScriptTypes(source
   .replace(/^import .*;$/gm, "")
   .replace(/^export /gm, "")
+  .replaceAll("import.meta.env.VITE_PF_ISOLATED_STAGE", "isolatedStage")
   .replace(/const core = .*;/, "const core = async () => fakeCapacitor;")
   .replace(/const plugin = .*;/, "const plugin = async () => fakePush;"))
   + "\n({enablePush, disablePush, getPushUiState, releaseThisDeviceBeforeSignOut})";
 
-function mount({store = new Map(), upsertCodes = [], register = null, permission = "granted"} = {}) {
+function mount({store = new Map(), upsertCodes = [], register = null, permission = "granted", isolatedStage = "0"} = {}) {
   const events = new Map(), changes = [], filters = [], log = { requests: 0, writes: 0 };
   const fakePush = {
     checkPermissions: async () => ({receive: permission}),
@@ -52,7 +53,7 @@ function mount({store = new Map(), upsertCodes = [], register = null, permission
     },
   };
   const api = runInNewContext(js,{
-    supabase, fakePush, fakeCapacitor:{isNativePlatform:()=>true,isPluginAvailable:()=>true,getPlatform:()=>"ios"},
+    isolatedStage, supabase, fakePush, fakeCapacitor:{isNativePlatform:()=>true,isPluginAvailable:()=>true,getPlatform:()=>"ios"},
     localStorage:{getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)},
     setTimeout,clearTimeout,AbortController,
   });
@@ -109,4 +110,12 @@ test("sign-out releases only this device and never guesses a legacy token", asyn
   const legacy=mount();
   await legacy.releaseThisDeviceBeforeSignOut();
   assert.deepEqual(legacy.filters,[]);
+});
+
+test("isolated native builds never request APNs permission or store a push token", async () => {
+  const h = mount({ isolatedStage: "1", permission: "prompt" });
+  assert.equal(await h.enablePush(), "unsupported");
+  assert.deepEqual(h.log, { requests: 0, writes: 0 });
+  await h.disablePush();
+  assert.deepEqual(h.filters, []);
 });
