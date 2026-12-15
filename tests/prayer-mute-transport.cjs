@@ -119,10 +119,34 @@ async function run({ log = true } = {}) {
       assert.equal(stats.selectedPair?.remote, relayOnly ? "relay" : "host");
       if (log) console.log(JSON.stringify(stats));
     }
+    // A late speaker can mute and reacquire a fresh microphone while still
+    // receiving the other speaker, without renegotiating the same call.
+    const sdpBefore = [alice.peer.localDescription?.sdp, bob.peer.localDescription?.sdp];
+    await attachPrayerCapture(bob.peer, null);
+    bob.track.stop();
+    assert.ok(!bobAudio.sender.track, "Mute releases the late speaker's track");
+    const whileMutedTone = Buffer.from(alice.tone.map(sample => sample ^ 0x11));
+    for (let index = 84; index < 104; index++) {
+      push({ ...alice, tone: whileMutedTone }, index);
+      await sleep(20);
+    }
+    assert.ok(bob.received.has(whileMutedTone.toString("hex")), "The muted speaker still receives fresh audio");
+    const reopened = { ...bob, track: new MediaStreamTrack({ kind: "audio" }), tone: Buffer.from(bob.tone.map(sample => sample ^ 0x23)) };
+    assert.ok(!alice.received.has(reopened.tone.toString("hex")), "New capture must not have transmitted while muted");
+    await attachPrayerCapture(bob.peer, reopened.track);
+    assert.equal(bobAudio.sender.track, reopened.track);
+    for (let index = 104; index < 134; index++) {
+      push(reopened, index);
+      await sleep(20);
+    }
+    assert.ok(alice.received.has(reopened.tone.toString("hex")), "Fresh microphone audio reaches the original speaker");
+    assert.deepEqual([alice.peer.localDescription?.sdp, bob.peer.localDescription?.sdp], sdpBefore,
+      "Reacquiring a negotiated microphone must not renegotiate or rejoin the room");
     await attachPrayerCapture(alice.peer, null);
     alice.track.stop();
     assert.ok(!aliceSender.track, "Mute detaches the sending track");
-    assert.equal(bobAudio.sender.track, bob.track, "Mute preserves the remote participant's sender");
+    assert.equal(bobAudio.sender.track, reopened.track, "Mute preserves the remote participant's sender");
+    reopened.track.stop();
     assert.equal(alice.peer.connectionState, "connected", "Mute does not disconnect the call");
   } finally {
     await Promise.all([alice.peer.close(), bob.peer.close()]);
