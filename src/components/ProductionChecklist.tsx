@@ -1,7 +1,10 @@
 import React from "react";
-import { Check, Circle, ArrowLeft } from "lucide-react";
+import { Circle, ArrowLeft } from "lucide-react";
+
+import { L } from "./content/lang";
 
 interface ProductionChecklistProps {
+  language?: string;
   onBack: () => void;
 }
 
@@ -124,14 +127,8 @@ const checklist: ChecklistItem[] = [
   },
 ];
 
-export function ProductionChecklist({ onBack }: ProductionChecklistProps) {
-  const totalItems = checklist.reduce((acc, cat) => acc + cat.items.length, 0);
-  const completedItems = checklist.reduce(
-    (acc, cat) => acc + cat.items.filter((item) => item.completed).length,
-    0
-  );
-  const completionPercentage = Math.round((completedItems / totalItems) * 100);
-
+export function ProductionChecklist({ onBack, language = "en" }: ProductionChecklistProps) {
+  const label = (en: string, es: string, pt: string) => L(language, en, es, pt);
   return (
     <div className="max-w-2xl mx-auto p-6 space-y-6">
       <button
@@ -139,26 +136,16 @@ export function ProductionChecklist({ onBack }: ProductionChecklistProps) {
         className="flex items-center gap-2 text-muted-foreground hover:text-primary transition-colors mb-4"
       >
         <ArrowLeft className="w-5 h-5" />
-        <span>Back</span>
+        <span>{label("Back", "Volver", "Voltar")}</span>
       </button>
 
       <div className="text-center mb-8">
-        <h1 className="text-2xl font-bold text-foreground mb-2">Production Checklist</h1>
+        <h1 className="text-2xl font-bold text-foreground mb-2">
+          {label("Release checklist", "Lista de revisión", "Lista de revisão")}
+        </h1>
         <p className="text-sm text-muted-foreground mb-4">
-          Prayer & Fire App - Ready for App Store
+          {label("Reference only. This list does not report test results or App Store readiness.", "Solo como referencia. Esta lista no muestra resultados de pruebas ni indica que la app esté lista para App Store.", "Apenas para referência. Esta lista não informa os resultados dos testes nem indica que o app está pronto para a App Store.")}
         </p>
-        <div className="bg-card border border-border rounded-xl p-4">
-          <div className="text-4xl font-bold text-primary mb-2">{completionPercentage}%</div>
-          <div className="text-sm text-muted-foreground">
-            {completedItems} of {totalItems} items complete
-          </div>
-          <div className="w-full bg-secondary rounded-full h-2 mt-3">
-            <div
-              className="bg-primary h-2 rounded-full transition-all duration-500"
-              style={{ width: `${completionPercentage}%` }}
-            />
-          </div>
-        </div>
       </div>
 
       <div className="space-y-6">
@@ -170,13 +157,9 @@ export function ProductionChecklist({ onBack }: ProductionChecklistProps) {
             <ul className="divide-y divide-border">
               {category.items.map((item, itemIdx) => (
                 <li key={itemIdx} className="px-4 py-3 flex items-start gap-3">
-                  {item.completed ? (
-                    <Check className="w-5 h-5 text-green-500 flex-shrink-0 mt-0.5" />
-                  ) : (
-                    <Circle className="w-5 h-5 text-muted-foreground flex-shrink-0 mt-0.5" />
-                  )}
+                  <Circle className="w-3 h-3 text-muted-foreground shrink-0 mt-1" aria-hidden="true" />
                   <div>
-                    <span className={item.completed ? "text-foreground" : "text-muted-foreground"}>
+                    <span className="text-foreground">
                       {item.name}
                     </span>
                     {item.notes && (

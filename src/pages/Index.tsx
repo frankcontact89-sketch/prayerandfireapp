@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { useBrandLogo } from "@/hooks/useBrandLogo";
-import { Flame, Bell, Quote, Sparkles, HandHeart, BookOpen, User as UserIcon, Menu, Library as LibraryIcon, MessageCircle } from "lucide-react";
+import { Flame, Bell, Quote, Sparkles, HandHeart, BookOpen, User as UserIcon, Menu, Library as LibraryIcon, MessageCircle, ChevronRight } from "lucide-react";
 
 import { SignInScreen } from "@/components/SignInScreen";
 import { EventsScreen } from "@/components/EventsScreen";
@@ -199,7 +199,7 @@ type DailyVerseRow = {
   text_pt: string | null; ref_pt: string | null;
 };
 
-function HomeScreen({ t, language }: { t: (k: any) => string; language: string }) {
+function HomeScreen({ t, language, onOpenPrayerRoom }: { t: (k: any) => string; language: string; onOpenPrayerRoom: () => void }) {
   const brandLogo = useBrandLogo();
   const day = calendarDayNumber(localCalendarDay());
   const verseIndex = day % dailyContent.length;
@@ -281,16 +281,16 @@ function HomeScreen({ t, language }: { t: (k: any) => string; language: string }
   const L = labels[safeLang] || labels.en;
 
   return (
-    <div className="relative min-h-full overflow-hidden bg-black text-white">
+    <div className="relative min-h-full overflow-hidden bg-background text-foreground">
       <div
-        className="absolute inset-0 opacity-[0.09] pointer-events-none"
+        className="absolute inset-0 opacity-[0.035] dark:opacity-[0.09] pointer-events-none"
         style={{ backgroundImage: `url(${realisticFlame})`, backgroundSize: "cover", backgroundPosition: "center" }}
       />
 
       <div className="absolute top-[-120px] left-1/2 -translate-x-1/2 w-[500px] h-[300px] bg-[#641431]/20 blur-[140px] pointer-events-none" />
 
       <div className="relative z-10 mx-auto max-w-[430px] px-4 pb-7 pt-4 md:max-w-[680px] lg:max-w-[820px]">
-        <header className="relative mb-4 overflow-hidden rounded-[28px] border border-[#E5BB70]/20 bg-gradient-to-br from-[#301124]/90 via-[#1A0D18]/95 to-[#09080B] px-5 py-5 text-center shadow-[0_14px_40px_rgba(0,0,0,0.28)]">
+        <header className="relative mb-4 overflow-hidden rounded-[28px] border border-[#E5BB70]/20 bg-gradient-to-br from-[#301124]/90 via-[#1A0D18]/95 to-[#09080B] px-5 py-5 text-center text-white shadow-[0_14px_40px_rgba(0,0,0,0.17)] dark:shadow-[0_14px_40px_rgba(0,0,0,0.28)]">
           <div className="pointer-events-none absolute -right-12 -top-16 h-44 w-44 rounded-full bg-[#5C061F]/45 blur-3xl" />
           <div role="img" aria-label="Prayer & Fire" className="relative mx-auto mb-3 flex h-[66px] w-[66px] items-center justify-center rounded-full border border-[#E5BB70]/75 bg-[#5C061F] shadow-[0_6px_26px_rgba(219,179,117,0.14)]">
             <img src={brandLogo} alt="Prayer and Fire — logotipo oficial" className="h-full w-full rounded-full object-cover" onError={(event) => { event.currentTarget.style.display = "none"; }} />
@@ -302,25 +302,31 @@ function HomeScreen({ t, language }: { t: (k: any) => string; language: string }
           <p className="relative mx-auto mt-3 max-w-sm text-[13px] leading-relaxed text-zinc-300">{t("home_hero_subtitle")}</p>
         </header>
 
+        <button type="button" onClick={onOpenPrayerRoom}
+          className="mb-3 flex min-h-12 w-full items-center gap-3 rounded-2xl border border-[#E5BB70]/60 bg-[#5C061F] px-4 py-3 text-left text-sm font-bold text-[#FFE6BF] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E5BB70]">
+          <Flame className="size-5 shrink-0" aria-hidden="true" />
+          <span className="min-w-0 flex-1 break-words">{t("home_prayer_room")}</span>
+          <ChevronRight className="size-4 shrink-0" aria-hidden="true" />
+        </button>
         <div className="space-y-3">
-          <section className="rounded-[24px] border border-[#E5BB70]/25 bg-gradient-to-br from-[#21111C] via-[#170E16] to-[#100C12] p-5 shadow-[0_10px_32px_rgba(0,0,0,0.22)]">
+          <section className="rounded-[24px] border border-[#E5BB70]/25 bg-card p-5 shadow-sm dark:bg-gradient-to-br dark:from-[#21111C] dark:via-[#170E16] dark:to-[#100C12] dark:shadow-[0_10px_32px_rgba(0,0,0,0.22)]">
             <div className="mb-3 flex items-center justify-between">
-              <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#E8BD74]">{L.verse}</p>
+              <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#681B3D] dark:text-[#E8BD74]">{L.verse}</p>
               <BookOpen className="h-4 w-4 text-[#E8BD74]" aria-hidden="true" />
             </div>
-            <p className="text-[17px] font-medium leading-relaxed text-white">"{today.verse}"</p>
-            <p className="mt-3 text-sm font-bold text-[#E8BD74]">— {today.ref}</p>
+            <p className="text-[17px] font-medium leading-relaxed text-foreground">"{today.verse}"</p>
+            <p className="mt-3 text-sm font-bold text-[#681B3D] dark:text-[#E8BD74]">— {today.ref}</p>
           </section>
           <div className="grid grid-cols-1 gap-3 min-[380px]:grid-cols-2">
-            <section className="min-w-0 rounded-[22px] border border-[#E5BB70]/20 bg-[#25101F]/90 p-4">
+            <section className="min-w-0 rounded-[22px] border border-[#E5BB70]/20 bg-card p-4 dark:bg-[#25101F]/90">
               <HandHeart className="mb-3 h-5 w-5 text-[#E8BD74]" aria-hidden="true" />
-              <p className="mb-2 text-[10px] font-bold uppercase tracking-[0.12em] text-[#E8BD74]">{L.prayer}</p>
-              <p className="break-words text-[13px] leading-relaxed text-zinc-100">{today.prayer}</p>
+              <p className="mb-2 text-[10px] font-bold uppercase tracking-[0.12em] text-[#681B3D] dark:text-[#E8BD74]">{L.prayer}</p>
+              <p className="break-words text-[13px] leading-relaxed text-foreground">{today.prayer}</p>
             </section>
-            <section className="min-w-0 rounded-[22px] border border-[#E5BB70]/20 bg-[#18121D]/95 p-4">
+            <section className="min-w-0 rounded-[22px] border border-[#E5BB70]/20 bg-card p-4 dark:bg-[#18121D]/95">
               <Sparkles className="mb-3 h-5 w-5 text-[#E8BD74]" aria-hidden="true" />
-              <p className="mb-2 text-[10px] font-bold uppercase tracking-[0.12em] text-[#E8BD74]">{L.reflection}</p>
-              <p className="break-words text-[13px] leading-relaxed text-zinc-100">{today.reflection}</p>
+              <p className="mb-2 text-[10px] font-bold uppercase tracking-[0.12em] text-[#681B3D] dark:text-[#E8BD74]">{L.reflection}</p>
+              <p className="break-words text-[13px] leading-relaxed text-foreground">{today.reflection}</p>
             </section>
           </div>
         </div>
@@ -604,10 +610,10 @@ export default function Index() {
     <BibleRefProvider openRef={openBibleRef}>
     <div
       style={showLanguages ? { display: "none" } : undefined}
-      className="fixed inset-0 flex h-[100dvh] w-full flex-col overflow-hidden bg-black font-sans"
+      className="fixed inset-0 flex h-[100dvh] w-full flex-col overflow-hidden bg-background font-sans"
     >
       <div
-        className="relative z-30 shrink-0 bg-black border-b border-zinc-800"
+        className="relative z-30 shrink-0 bg-background border-b border-border"
         style={{ paddingTop: "env(safe-area-inset-top)" }}
       >
         <div className="flex justify-between items-center px-4 h-11">
@@ -661,10 +667,10 @@ export default function Index() {
 
       <div
         ref={contentScrollRef}
-        className={`flex-1 min-h-0 overflow-y-auto bg-black ${page === "bible" ? "pt-0" : "pt-3"}`}
+        className={`flex-1 min-h-0 overflow-y-auto bg-background ${page === "bible" ? "pt-0" : "pt-3"}`}
         style={{ WebkitOverflowScrolling: "touch", overscrollBehavior: "contain" }}
       >
-        {page === "home" && <HomeScreen t={t} language={language} />}
+        {page === "home" && <HomeScreen t={t} language={language} onOpenPrayerRoom={() => navigate("/community", { state: { openGeneralPrayerPrompt: true } })} />}
         {page === "bible" && (
           <BibleScreen
             t={t}
@@ -803,20 +809,20 @@ export default function Index() {
       </div>
 
       {page !== "admin" && (
-      <div className="relative z-50 shrink-0 bg-black border-t border-zinc-800 pb-[env(safe-area-inset-bottom)]">
-        <nav className="flex justify-around items-center h-[64px] px-4 max-w-[430px] md:max-w-[680px] lg:max-w-[820px] mx-auto">
-          <button aria-label={t("home")} onClick={() => setPage("home")} className={page === "home" ? "text-[#E8BD74]" : "text-zinc-500"}>
-            <Flame className="w-6 h-6" />
-          </button>
-          <button aria-label={language === "es" ? "Comunidad" : language === "pt" ? "Comunidade" : "Community"} onClick={() => navigate("/community")} className="text-zinc-500">
-            <MessageCircle className="w-6 h-6" />
-          </button>
-          <button aria-label={t("holy_bible")} onClick={() => { setBibleReturnTo(null); setPage("bible"); }} className={page === "bible" ? "text-[#E8BD74]" : "text-zinc-500"}>
-            <BookOpen className="w-6 h-6" />
-          </button>
-          <button aria-label={language === "es" ? "Biblioteca" : language === "pt" ? "Biblioteca" : "Library"} onClick={() => setPage("library")} className={page === "library" || page.startsWith("article:") ? "text-[#E8BD74]" : "text-zinc-500"}>
-            <LibraryIcon className="w-6 h-6" />
-          </button>
+      <div className="relative z-50 shrink-0 bg-background border-t border-border pb-[env(safe-area-inset-bottom)]">
+        <nav className="mx-auto grid min-h-16 max-w-[430px] grid-cols-4 items-stretch px-2 md:max-w-[680px] lg:max-w-[820px]">
+          {[
+            {label:t("home"),name:t("home"),Icon:Flame,active:page==="home",open:()=>setPage("home")},
+            {label:t("nav_community"),name:t("nav_community"),Icon:MessageCircle,active:false,open:()=>navigate("/community")},
+            {label:t("nav_bible"),name:t("holy_bible"),Icon:BookOpen,active:page==="bible",open:()=>{setBibleReturnTo(null);setPage("bible");}},
+            {label:t("nav_library"),name:t("nav_library"),Icon:LibraryIcon,active:page==="library"||page.startsWith("article:")||page==="abba-academy",open:()=>setPage("library")},
+          ].map(({label,name,Icon,active,open})=>(
+            <button key={name} type="button" aria-label={name} aria-current={active?"page":undefined}
+              onClick={open} className={`flex min-h-11 min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-0.5 py-1.5 text-center text-[10px] font-semibold leading-tight focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#681B3D] dark:focus-visible:outline-[#E5BB70] ${active?"text-[#681B3D] dark:text-[#E8BD74]":"text-muted-foreground"}`}>
+              <Icon className="size-5 shrink-0" aria-hidden="true" />
+              <span className="max-w-full break-words">{label}</span>
+            </button>
+          ))}
         </nav>
       </div>
       )}

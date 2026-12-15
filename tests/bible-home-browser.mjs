@@ -11,7 +11,7 @@ assert.equal(new URL(base).hostname, "127.0.0.1");
 test("changing app language preserves Bible translation and position; daily content is stable", async () => {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || "/usr/bin/chromium", args: ["--no-sandbox"] });
   try {
-    const page = await browser.newPage({ viewport: { width: 375, height: 667 }, timezoneId: "America/New_York", serviceWorkers: "block" });
+    const page = await browser.newPage({ viewport: { width: 320, height: 667 }, locale: "pt-BR", timezoneId: "America/New_York", serviceWorkers: "block" });
     await page.clock.setFixedTime(new Date("2026-12-16T01:15:00Z")); // Still December 15 locally.
     const uid = "70000000-0000-4000-8000-000000000017";
     const user = { id: uid, email: "reading-fixture@example.invalid", aud: "authenticated", role: "authenticated" };
@@ -29,11 +29,13 @@ test("changing app language preserves Bible translation and position; daily cont
     }, session);
     const verses = [0,1].map(n => ({ text_en: "Daily EN " + n, ref_en: "Ref " + n, text_es: "Diario ES " + n, ref_es: "Ref " + n, text_pt: "Diário PT " + n, ref_pt: "Ref " + n }));
     await page.routeWebSocket("**/*", socket => socket.close());
+    const sideEffects = [];
     await page.route("**/*", async route => {
       const url = new URL(route.request().url());
       if (url.origin === base) return route.continue();
       if (url.hostname !== "fixture.invalid") return route.abort();
       const key = url.pathname.split("/").pop();
+      if(url.pathname.includes("/functions/")||route.request().method()==="POST"&&/voice|prayer|push/.test(key))sideEffects.push(key);
       const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "GET,HEAD,POST,OPTIONS" };
       if (["OPTIONS","HEAD"].includes(route.request().method())) return route.fulfill({ status: 204, headers });
       let json = key === "user" ? user : key === "profiles" ? [{ id: uid, username: "Reading fixture", avatar_url: null }] : key === "verses" ? verses : [];
@@ -44,11 +46,27 @@ test("changing app language preserves Bible translation and position; daily cont
     const shown = locator => locator.waitFor({ timeout: 7000 }).catch(async error => {
       throw new Error(await page.locator("body").innerText(), { cause: error });
     });
+    const openAndCancelPrayer = async (label, cancel, lang) => {
+      assert.equal(await page.locator("html").getAttribute("lang"), lang);
+      const cta = button(label);
+      await shown(cta);
+      const box = await cta.boundingBox();
+      assert.ok(box.width <= 320 && box.height >= 44, "fits small screen with a large hit target");
+      await cta.click();
+      const dialog = page.getByRole("alertdialog");
+      await shown(dialog);
+      await dialog.getByRole("button",{name:cancel,exact:true}).click();
+      await dialog.waitFor({state:"hidden"});
+      assert.deepEqual(sideEffects, [], "opening and cancelling the confirmation does not dispatch or join");
+      await page.goBack();
+      await shown(cta);
+    };
     const dailySlot = Math.floor(Date.parse("2026-12-15T00:00:00Z")/86400000) % 2;
     await page.goto(base);
     await shown(page.getByText('"Daily EN ' + dailySlot + '"', { exact: true }));
     const prayerCard = page.locator("section").filter({ has: page.getByText("DAILY PRAYER", { exact: true }) });
     const dailyPrayer = await prayerCard.innerText();
+    await openAndCancelPrayer("24-hour Prayer Room","Cancel","en");
     await button("Holy Bible").click();
     await shown(page.getByRole("heading", { name: "Génesis 2", exact: true }));
     await button("Menu").click();
@@ -59,20 +77,24 @@ test("changing app language preserves Bible translation and position; daily cont
     await button("Home").click();
     await shown(prayerCard);
     assert.equal(await prayerCard.innerText(), dailyPrayer, "re-entering Home does not pick a different prayer");
-    for (const [currentProfile, currentLanguage, language, save, home, bible, title, ui, daily] of [
-      ["Profile", "Language", "Español", "Save Changes", "Inicio", "Santa Biblia", "Génesis 2", "Traducción Bíblica · RVR", "Diario ES "],
-      ["Perfil", "Idioma", "Português", "Guardar Cambios", "Início", "Bíblia Sagrada", "Génesis 2", "Tradução da Bíblia · RVR", "Diário PT "],
+    for (const [currentProfile, currentLanguage, language, save, home, bible, title, ui, daily, code, cta, audio, jump, toast] of [
+      ["Profile", "Language", "Español", "Save Changes", "Inicio", "Santa Biblia", "Génesis 2", "Traducción Bíblica · RVR", "Diario ES ", "es", "Sala de oración 24 h", "Biblia en audio", "Ir a libro o capítulo", "Idioma guardado"],
+      ["Perfil", "Idioma", "Português", "Guardar Cambios", "Início", "Bíblia Sagrada", "Génesis 2", "Tradução da Bíblia · RVR", "Diário PT ", "pt", "Sala de oração 24 h", "Bíblia em áudio", "Ir para livro ou capítulo", "Idioma salvo"],
     ]) {
       await button(currentProfile).click();
       await page.getByRole("button", { name: new RegExp(`^${currentLanguage} (EN|ES|PT)$`, "i") }).click({ timeout: 7000 });
       await button(language).click();
       await button(save).click();
+      await shown(page.getByText(toast,{exact:true}));
       await button(home).click();
       await shown(page.getByText('"' + daily + dailySlot + '"', { exact: true }));
+      await openAndCancelPrayer(cta,"Cancelar",code);
       await button(bible).click();
       await shown(page.getByRole("heading", { name: title, exact: true }));
       await button("Menu").click();
       await shown(button(ui));
+      await shown(button(audio));
+      await shown(button(jump));
       await button(ui).click();
       await button("Español | Reina-Valera 1960").click();
     }

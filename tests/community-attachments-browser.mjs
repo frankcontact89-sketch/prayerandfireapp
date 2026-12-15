@@ -120,6 +120,26 @@ test("group uploads and plays audio independently of a stalled attachment signer
     assert.equal(audioSigns, 1, "A still-fresh URL should not re-sign on a history refresh");
     unblockDocument();
     await page.getByRole("link", { name: "Document", exact: true }).waitFor({ state: "visible", timeout: 6000 });
+    messages.push(
+      { id: makeId(4), sender_id: uid, body: "Oración y bênção", created_at: "2026-12-15T12:03:00Z" },
+      { id: makeId(5), sender_id: uid, body: "Oración borrada", created_at: "2026-12-15T12:04:00Z", deleted_at: "2026-12-15T12:05:00Z" },
+    );
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await page.getByText("Oración y bênção", { exact: true }).waitFor({ state: "visible", timeout: 6000 });
+    await page.getByRole("button",{name:"Group info",exact:true}).click();
+    await page.getByRole("button",{name:"Search messages",exact:true}).click();
+    const search = page.getByPlaceholder("Search messages", { exact: true });
+    await search.fill(" oracion ");
+    await page.getByText("Oración y bênção", { exact: true }).waitFor({ state: "visible", timeout: 5000 });
+    assert.equal(await page.getByText("Message deleted",{exact:true}).count(),0,"search must not match the hidden body of a deleted message");
+    await search.fill("BENCAO");
+    await page.getByText("Oración y bênção", { exact: true }).waitFor({ state: "visible", timeout: 5000 });
+    await search.fill("unmatched query");
+    await page.getByRole("status").filter({hasText:"No matching messages in this chat."}).waitFor({state:"visible",timeout:5000});
+    await page.getByRole("button",{name:"Back",exact:true}).click();
+    await page.getByRole("button").filter({hasText:group.name}).click();
+    assert.equal(await search.count(),0,"reopening the chat must not inherit the old search");
+    await page.getByText("Oración y bênção", { exact: true }).waitFor({ state: "visible", timeout: 5000 });
   } finally {
     unblockDocument();
     await browser.close();

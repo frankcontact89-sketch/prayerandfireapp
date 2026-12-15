@@ -63,7 +63,7 @@ export default function PushToggle({ lang = "en" as Lang }: { lang?: Lang }) {
       }
       setNote(L(
         "Community alerts are off on this iPhone.",
-        "Las alertas de Community están desactivadas en este iPhone.",
+        "Las alertas de la Comunidad están desactivadas en este iPhone.",
         "Os alertas da Comunidade estão desativados neste iPhone.",
       ));
       return;
@@ -84,7 +84,7 @@ export default function PushToggle({ lang = "en" as Lang }: { lang?: Lang }) {
       setOn(true);
       setNote(L(
         "Community alerts are enabled on this iPhone.",
-        "Las alertas de Community están activadas en este iPhone.",
+        "Las alertas de la Comunidad están activadas en este iPhone.",
         "Os alertas da Comunidade estão ativados neste iPhone.",
       ));
       return;
@@ -106,7 +106,7 @@ export default function PushToggle({ lang = "en" as Lang }: { lang?: Lang }) {
       setSupported(false);
       setNote(L(
         "Notifications are not available on this build yet.",
-        "Las notificaciones todavía no están disponibles en este build.",
+        "Las notificaciones todavía no están disponibles en esta versión.",
         "As notificações ainda não estão disponíveis nesta versão.",
       ));
       return;
@@ -137,7 +137,7 @@ export default function PushToggle({ lang = "en" as Lang }: { lang?: Lang }) {
     <div className="rounded-2xl bg-card text-card-foreground border border-border overflow-hidden">
       <div className="px-4 pt-4 pb-3">
         <div className="text-[11px] uppercase tracking-[0.18em] text-[#DBB375] font-black">
-          {L("Community notifications", "Notificaciones de Community", "Notificações da Comunidade")}
+          {L("Community notifications", "Notificaciones de la Comunidad", "Notificações da Comunidade")}
         </div>
       </div>
 
@@ -150,7 +150,7 @@ export default function PushToggle({ lang = "en" as Lang }: { lang?: Lang }) {
           <p className="text-xs text-muted-foreground mt-0.5">
             {L(
               "Get iPhone alerts for new Community messages, mentions and announcements.",
-              "Recibe alertas en tu iPhone por nuevos mensajes, menciones y anuncios de Community.",
+              "Recibe alertas en tu iPhone por nuevos mensajes, menciones y anuncios de la Comunidad.",
               "Receba alertas no iPhone sobre novas mensagens, menções e anúncios da Comunidade.",
             )}
           </p>
@@ -207,7 +207,7 @@ export default function PushToggle({ lang = "en" as Lang }: { lang?: Lang }) {
         <div className="px-4 pb-4 text-xs text-muted-foreground">
           {L(
             "Notifications are not available on this build yet.",
-            "Las notificaciones todavía no están disponibles en este build.",
+            "Las notificaciones todavía no están disponibles en esta versión.",
             "As notificações ainda não estão disponíveis nesta versão.",
           )}
         </div>

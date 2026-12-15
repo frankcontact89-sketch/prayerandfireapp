@@ -38,39 +38,37 @@ export function ChristianLibraryScreen({ onBack, language, onOpenArticle, onNavi
   const [retryCount, setRetryCount] = useState(0);
 
   useEffect(() => {
-    let active = true;
-    (async () => {
+    const controller = new AbortController();
+    let active = true, failed = false;
+    const signal = controller.signal;
+    // Keep the main catalog and Academy usable while the optional counts load.
+    const deadline = setTimeout(() => controller.abort(), 8000);
+    const fail = () => { failed = true; if (active) setLoadError(true); };
+    setLoadError(false);
+    const articles = (async () => {
       try {
-        const [articles, words, solas] = await Promise.allSettled([
-          supabase.from("library_articles").select("*")
-            .eq("is_published", true).order("category").order("order_index"),
-          supabase.from("greek_words").select("*", { count: "exact", head: true }),
-          supabase.from("solas").select("*", { count: "exact", head: true }),
-        ]);
-        if (!active) return;
-        // Optional sections must not hide the catalog or the Academy entry.
-        if (articles.status === "fulfilled" && !articles.value.error) setRows(articles.value.data || []);
-        if (words.status === "fulfilled" && !words.value.error) setWordsCount(words.value.count || 0);
-        if (solas.status === "fulfilled" && !solas.value.error) setSolasCount(solas.value.count || 0);
-        setLoadError([articles, words, solas].some(
-          (result) => result.status === "rejected" || !!result.value.error,
-        ));
-      } finally {
-        if (active) setLoading(false);
-      }
+        const {data, error} = await supabase.from("library_articles").select("*")
+          .eq("is_published", true).order("category").order("order_index").abortSignal(signal);
+        if (error) { fail(); return; }
+        if (active) setRows(data || []);
+      } catch { fail(); }
+      finally { if (active) setLoading(false); }
     })();
-    return () => { active = false; };
+    const count = async (table: "greek_words" | "solas", set: (value: number) => void) => {
+      try {
+        const result = await supabase.from(table).select("id", { count: "exact", head: true }).abortSignal(signal);
+        if (result.error) { fail(); return; }
+        if (active) set(result.count || 0);
+      } catch { fail(); }
+    };
+    void Promise.all([articles, count("greek_words", setWordsCount), count("solas", setSolasCount)]).finally(() => {
+      clearTimeout(deadline);
+      if (active && !failed) setLoadError(false);
+    });
+    return () => { active = false; clearTimeout(deadline); controller.abort(); };
   }, [retryCount]);
 
   const title = L(language, "Library & Academy", "Biblioteca y Academia", "Biblioteca e Academia");
-
-  if (loading && retryCount === 0) {
-    return (
-      <SimpleScreen title={title} icon={<LibraryIcon className="w-6 h-6" />} onBack={onBack}>
-        <div className="text-zinc-400 text-center py-10">…</div>
-      </SimpleScreen>
-    );
-  }
 
   const grouped: Record<string, any[]> = {};
   for (const r of rows) {
@@ -78,7 +76,7 @@ export function ChristianLibraryScreen({ onBack, language, onOpenArticle, onNavi
   }
 
   return (
-    <SimpleScreen title={title} icon={<LibraryIcon className="w-6 h-6" />} onBack={onBack}>
+    <SimpleScreen adaptive title={title} icon={<LibraryIcon className="w-6 h-6" />} onBack={onBack}>
       <div className="space-y-6">
         {/* Keep the original Prayer & Fire burgundy/gold theme; ABBA blue applies only inside its portal. */}
         <section aria-label="ABBA Academy" className="rounded-xl border border-[#E5BB70]/30 bg-[#220D19]/70 p-4">
@@ -106,6 +104,7 @@ export function ChristianLibraryScreen({ onBack, language, onOpenArticle, onNavi
             </div>
           </div>
         </section>
+        {loading && <p role="status" className="text-sm text-muted-foreground">{L(language,"Loading library…","Cargando la biblioteca…","Carregando a biblioteca…")}</p>}
         {loadError && (
           <div role="alert" className="rounded-xl border border-[#E5BB70]/30 p-4 text-center">
             <p>{L(language, "Some library content could not be loaded.", "No se pudo cargar parte del contenido de la biblioteca.", "Não foi possível carregar parte do conteúdo da biblioteca.")}</p>
@@ -162,7 +161,7 @@ export function ChristianLibraryScreen({ onBack, language, onOpenArticle, onNavi
           const labels = CATEGORY_LABELS[cat] || [cat, cat, cat];
           return (
             <section key={cat}>
-              <h2 className="text-[#E5BB70] uppercase tracking-[0.2em] text-[11px] font-bold mb-2">
+              <h2 className="text-[#681B3D] dark:text-[#E5BB70] uppercase tracking-[0.2em] text-[11px] font-bold mb-2">
                 {L(language, labels[0], labels[1], labels[2])}
               </h2>
               <div className="space-y-2">

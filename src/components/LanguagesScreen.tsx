@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Globe, Check, Save } from "lucide-react";
 import { Card } from "@/components/ui/card";
+import { translations } from "@/config/translations";
 import { useToast } from "@/hooks/use-toast";
 
 interface LanguagesScreenProps {
@@ -33,9 +34,10 @@ export function LanguagesScreen({ t, currentLanguage, onLanguageChange, onBack }
 
   const handleSaveChanges = () => {
     onLanguageChange(selectedLanguage, selectedName);
+    const copy = translations[selectedLanguage === "es" || selectedLanguage === "pt" ? selectedLanguage : "en"];
     toast({
-      title: t("languageSaved"),
-      description: `${t("languagePreferenceSet")} ${selectedName}`,
+      title: copy.languageSaved,
+      description: `${copy.languagePreferenceSet} ${selectedName}`,
     });
   };
 
@@ -56,7 +58,7 @@ export function LanguagesScreen({ t, currentLanguage, onLanguageChange, onBack }
 
         <div className="flex items-center gap-2 min-w-0">
           <Globe className="w-6 h-6 text-[#E5BB70] shrink-0" />
-          <h1 className="text-2xl font-extrabold text-white truncate">{t("select_language")}</h1>
+          <h1 className="text-2xl font-extrabold text-white break-words">{t("select_language")}</h1>
         </div>
       </div>
 
@@ -67,6 +69,7 @@ export function LanguagesScreen({ t, currentLanguage, onLanguageChange, onBack }
               key={code}
               variant={selectedLanguage === code ? "default" : "outline"}
               className="justify-between h-14 text-lg"
+              lang={code}
               onClick={() => handleSelectLanguage(code, name)}
             >
               <span>{name}</span>

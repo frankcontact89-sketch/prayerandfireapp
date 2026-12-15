@@ -1,3 +1,4 @@
+import { normalizeCommunitySearch } from "./communitySearch";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowLeft, Ban, Check, Crown, Flag, Mail, MessageSquareText, Phone, RefreshCw, Search, ShieldCheck, Trash2, User, X } from "lucide-react";
 import { Capacitor } from "@capacitor/core";
@@ -84,9 +85,9 @@ export default function MembersModal({ t, groupId, mode, canManage, onClose, onC
   useEffect(() => { load(); }, [load]);
 
   const filtered = useMemo(() => {
-    const s = q.trim().toLowerCase();
+    const s = normalizeCommunitySearch(q);
     if (!s) return list;
-    return list.filter((p) => p.name.toLowerCase().includes(s));
+    return list.filter((p) => normalizeCommunitySearch(p.name).includes(s));
   }, [list, q]);
 
   const addMembers = async () => {

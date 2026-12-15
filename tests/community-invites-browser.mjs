@@ -51,8 +51,8 @@ test("an admin can revoke old links without reissuing one; a regular member cann
       }
       const rows = {
         user,
-        profiles: [{ id: uid, username: "QA profile", email: user.email, avatar_url: null }],
-        community_group_members: [{ group_id: gid, user_id: uid, role }],
+        profiles: [{ id: uid, username: "QA profile", email: user.email, avatar_url: null }, {id:peer,username:"José Conceição",avatar_url:null}],
+        community_group_members: [{ group_id: gid, user_id: uid, role }, ...(url.searchParams.has("group_id") ? [{group_id:gid,user_id:peer,role:"member"}] : [])],
         community_groups: [{ id: gid, name: "Fixture Invite Group", created_by: peer }],
         community_group_inbox_summaries: [{ group_id: gid, member_count: 2, unread_count: 0 }],
         community_can_create_group: false,
@@ -67,6 +67,13 @@ test("an admin can revoke old links without reissuing one; a regular member cann
     await page.getByRole("button").filter({ has: page.getByText("Fixture Invite Group", { exact: true }) }).first().click({ timeout: 7000 });
     await page.getByRole("button").filter({ has: page.getByText("Fixture Invite Group", { exact: true }) }).first().click({ timeout: 7000 });
     await shown(button("View group members"));
+    await button("View group members").click();
+    const memberSearch=page.getByPlaceholder("Search people", {exact:true});
+    await shown(memberSearch);
+    await shown(page.getByText("José Conceição",{exact:true}));
+    await memberSearch.fill("jose conceicao");
+    await shown(page.getByText("José Conceição",{exact:true}));
+    await button("Back").last().click();
     const revoke = button("Revoke existing invite links");
     if (role === "admin") {
       await revoke.click({ timeout: 7000 });

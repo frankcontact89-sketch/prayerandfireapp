@@ -25,7 +25,7 @@ test("only the verified primary account with a live admin role can open the orig
       [owner, other, "admin"],
       [other, other, "admin"],
     ]) {
-      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
+      const context = await browser.newContext({ viewport: { width: 320, height: 844 }, serviceWorkers: "block" });
       try {
         const page = await context.newPage();
         const account = uid => ({ id: uid, role: "authenticated", aud: "authenticated", email: "fixture@example.invalid", user_metadata: { admin: true } });
@@ -83,6 +83,13 @@ test("only the verified primary account with a live admin role can open the orig
           await page.getByRole("heading", { name: "Admin Panel" }).waitFor({ timeout: 7000 });
           assert.deepEqual((await navTabs.allTextContents()).map(s => s.trim()),
             ["Logo", "Links", "Events", "Courses", "Content", "Verses", "Devotionals", "Reading Plans", "Library", "Solas", "Greek", "Notifications"]);
+          const checklist = page.getByRole("button", { name: "Checklist", exact: true });
+          const rect = await checklist.boundingBox();
+          assert.ok(rect.x + rect.width <= 320, "checklist fits the compact admin header");
+          await checklist.click();
+          await page.getByText("Reference only. This list does not report test results or App Store readiness.").waitFor();
+          assert.equal(await page.getByText("100%", { exact: true }).count(), 0);
+          await page.getByRole("button",{name:"Back",exact:true}).click();
           assert.equal(roleCalls, 1, "Settings and the panel share one verified check");
           grant = "moderator";
           await page.evaluate(() => window.dispatchEvent(new Event("focus")));

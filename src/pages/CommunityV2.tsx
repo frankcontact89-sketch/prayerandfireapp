@@ -1,3 +1,4 @@
+import { normalizeCommunitySearch } from "@/components/community/communitySearch";
 import { coalesceRefresh } from "@/components/community/coalesceRefresh";
 import LivePrayerPreview from "@/components/community/LivePrayerPreview";
 import { previewParticipants, type PreviewParticipant } from "@/components/community/prayerPresencePreview";
@@ -5,7 +6,7 @@ import { createConversationMemory } from "@/components/community/conversationMem
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import React,{useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState}from"react";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import{ArrowLeft,Ban,Bell,BellOff,Camera,Check,CheckCheck,Clock,Copy,FileText,Flag,Flame,ChevronRight,CornerUpLeft,Info,Link2,LogOut,Mic,MoreHorizontal,Paperclip,Phone,Pin,PinOff,Plus,Search,Send,Settings,ShieldCheck,Star,Trash2,UserPlus,Users,X}from"lucide-react";
 import{supabase}from"@/integrations/supabase/client";
 import { useBrandLogo } from "@/hooks/useBrandLogo";
@@ -57,7 +58,9 @@ const EMOJIS=["👍","❤️","😂","😮","😢","🙏","🔥"];
 type Rx={user_id:string;emoji:string};
 
 export default function CommunityV2(){
- const openedFromNativePush=useLocation().state?.fromNativePush===true;
+ const location=useLocation();
+ const navigate=useNavigate();
+ const openedFromNativePush=location.state?.fromNativePush===true;
  const brandLogo = useBrandLogo();
  const {language:lang}=useAppLanguage();
  const t=dict[lang];
@@ -494,6 +497,7 @@ export default function CommunityV2(){
  useLayoutEffect(()=>{
   chatMedia.current=null;
   setRec(false);
+  setChatSearch(false);setCsq("");
   messageLoadSeq.current+=1;
   reactionRequestSeq.current+=1;
   const seed=selected&&me&&inboxUid.current===me.id?groupMemory.current.read(me.id,selected.id):undefined;
@@ -583,8 +587,7 @@ export default function CommunityV2(){
  },[me?.id,access,loadGroups]);
 
 
- const normalizeSearch=(value:string)=>value.trim().normalize("NFD").replace(/\p{M}/gu,"").toLowerCase();
- const matchesChat=(name:string,preview:string)=>normalizeSearch(name+" "+preview).includes(normalizeSearch(q));
+ const matchesChat=(name:string,preview:string)=>normalizeCommunitySearch(name+" "+preview).includes(normalizeCommunitySearch(q));
  const visible=groups.filter(g=>showArchived===!!g.archived&&(showArchived||((filter!=="unread"||g.unread>0)&&(filter!=="favorites"||!!g.favorite)))&&matchesChat(g.name,groupSubtitle(g)));
 
  useEffect(()=>{
@@ -1274,6 +1277,14 @@ export default function CommunityV2(){
   </div>
  );
 
+ // Home opens the existing confirmation instead of starting a call.
+ useEffect(()=>{
+  if(access!=="approved"||!me?.id||location.state?.openGeneralPrayerPrompt!==true)return;
+  setGeneralInviteMode("none");setGeneralInviteGroups([]);setGeneralCallPrompt(true);
+  const {openGeneralPrayerPrompt: _consumed, ...state}=location.state;
+  navigate(location.pathname+location.search+location.hash,{replace:true,state});
+ },[access,me?.id,location,navigate]);
+
  if(sessionCheckFailed&&access==="loading")return <div className="fixed inset-0 grid place-items-center bg-background px-6 text-center">
   <div role="alert" className="space-y-4">
    <p>{L("Could not check your connection to Community.","No se pudo comprobar la conexión con Comunidad.","Não foi possível verificar a conexão com a Comunidade.")}</p>
@@ -1281,11 +1292,14 @@ export default function CommunityV2(){
    <button type="button" className="rounded-lg border px-4 py-2" onClick={()=>{setSessionCheckFailed(false);setSessionCheckAttempt(n=>n+1)}}>{L("Try again","Reintentar","Tentar novamente")}</button>
   </div>
  </div>;
+
  if(access==="loading")return <div className="fixed inset-0 grid place-items-center bg-background text-muted-foreground" role="status">{t.loading}</div>;
  if(access!=="approved")return <AccessGate t={t} status={access} busy={requesting} onRequest={requestAccess} onBack={goBack} />;
  if(panel&&isStaff)return <CommunityAdminPanel t={t} meId={me.id} isOwner={isOwner} onClose={()=>setPanel(false)} onChanged={()=>me&&loadGroups(me.id)} />;
  if(membersModal&&selected)return <MembersModal t={t} groupId={selected.id} mode={membersModal} canManage={canManageGroup(selected)} onClose={()=>setMembersModal(null)} onChanged={()=>me&&loadGroups(me.id)} />;
 
+ const chatSearchTerm=chatSearch?normalizeCommunitySearch(csq):"";
+ const chatMessages=msgs.filter(m=>!blocks.includes(m.sender_id)&&(!chatSearchTerm||(!m.deleted_at&&normalizeCommunitySearch(m.body||"").includes(chatSearchTerm))));
  if(selected&&info)return <div className="fixed inset-0 bg-background text-foreground overflow-y-auto" style={{paddingTop:"env(safe-area-inset-top)",paddingBottom:"env(safe-area-inset-bottom)"}}><header className="sticky top-0 z-20 h-16 bg-background border-b border-border px-3 flex items-center gap-3"><button onClick={()=>setInfo(false)} className="w-10 h-10 grid place-items-center"><ArrowLeft/></button><b className="flex-1">{t.info}</b>{canManageGroup(selected)&&<button onClick={()=>{setName(selected.name);setDesc(selected.description||"");setEdit(true)}} className="w-10 h-10 grid place-items-center"><Settings/></button>}</header><div className="p-6 text-center border-b border-border"><button onClick={()=>canManageGroup(selected)&&photo.current?.click()} className="relative w-28 h-28 rounded-full overflow-hidden bg-secondary">{selected.avatar?<img src={selected.avatar} alt="" className="w-full h-full object-cover"/>:<span className="w-full h-full grid place-items-center bg-[#5C061F]"><img src={brandLogo} alt="" className="h-full w-full rounded-full object-cover" /></span>}{canManageGroup(selected)&&<span className="absolute bottom-0 inset-x-0 bg-black/70 py-2 flex justify-center"><Camera className="w-5 h-5"/></span>}</button><input ref={photo} type="file" accept="image/*" className="hidden" onChange={e=>{changePhoto(e.target.files?.[0]);e.target.value=""}}/><h2 className="text-2xl font-black mt-4">{selected.name}</h2><button type="button" onClick={()=>setMembersModal("members")} className="mt-2 inline-flex min-h-11 items-center justify-center gap-2 rounded-full border border-border bg-secondary px-4 text-sm text-foreground active:bg-accent" aria-label={L("View group members","Ver miembros del grupo","Ver membros do grupo")}><Users className="h-4 w-4 text-[#E5BB70]"/>{memberCountLabel(selected.memberCount||0)}<ChevronRight className="h-4 w-4 text-muted-foreground"/></button>{selected.description&&<p className="mt-3 text-muted-foreground">{selected.description}</p>}</div><div className="m-4 rounded-2xl overflow-hidden border border-border bg-card"><button onClick={()=>setMuteSheet(true)} className="w-full h-14 px-4 flex items-center gap-3 border-b border-border">{muteActive(selected)?<BellOff/>:<Bell/>}<span className="flex-1 text-left">{muteActive(selected)?(selected.mutedUntil?`${mutedUntilLabel} ${new Date(selected.mutedUntil).toLocaleString()}`:t.unmute):muteForLabel}</span><ChevronRight/></button><button onClick={()=>memberUpdate({archived:!selected.archived})} className="w-full h-14 px-4 flex items-center gap-3"><FileText/><span className="flex-1 text-left">{selected.archived?unarchiveLabel:L("Archive","Archivar","Arquivar")}</span><ChevronRight/></button></div><div className="m-4 rounded-2xl overflow-hidden border border-border bg-card"><button onClick={()=>setMediaOpen(true)} className="w-full h-14 px-4 flex items-center gap-3 border-b border-border"><FileText/><span className="flex-1 text-left">{mediaSectionLabel}</span><ChevronRight/></button><button onClick={()=>{setInfo(false);setChatSearch(true);setCsq("")}} className="w-full h-14 px-4 flex items-center gap-3"><Search/><span className="flex-1 text-left">{searchMessagesLabel}</span><ChevronRight/></button></div>{mediaOpen&&<div className="fixed inset-0 z-[70] bg-black/85 flex items-end" onClick={()=>setMediaOpen(false)}><div onClick={e=>e.stopPropagation()} className="w-full max-h-[80vh] overflow-y-auto rounded-t-3xl bg-card border-t border-border p-4 pb-[max(20px,env(safe-area-inset-bottom))]"><div className="flex justify-between items-center mb-3"><b>{mediaSectionLabel}</b><button onClick={()=>setMediaOpen(false)} aria-label={t.cancel}><X/></button></div>{(()=>{const live=msgs.filter(m=>!m.deleted_at);const media=live.filter(m=>m.url&&(m.media_type==="image"||m.media_type==="video"));const docs=live.filter(m=>m.url&&(m.media_type==="document"||m.media_type==="audio"));const links=live.flatMap(m=>(m.body||"").match(/https?:\/\/\S+/g)||[]);if(!media.length&&!docs.length&&!links.length)return <p className="py-10 text-center text-sm text-zinc-500">{t.noResults}</p>;return <div className="space-y-4">{media.length>0&&<div className="grid grid-cols-3 gap-1.5">{media.map(m=>m.media_type==="image"?<img key={m.id} src={m.url} alt="" className="w-full aspect-square object-cover rounded-lg"/>:<video key={m.id} src={m.url} className="w-full aspect-square object-cover rounded-lg" muted playsInline/>)}</div>}{docs.map(m=><a key={m.id} href={m.url} target="_blank" rel="noreferrer" className="flex items-center gap-3 py-2.5 border-t border-border text-sm"><FileText className="w-4 h-4 text-[#E5BB70] shrink-0"/><span className="truncate">{m.media_type==="audio"?t.voiceMessage:t.document}</span></a>)}{links.map((u,i)=><a key={u+i} href={u} target="_blank" rel="noreferrer" className="flex items-center gap-3 py-2.5 border-t border-border text-sm text-[#E7BC7B]"><Link2 className="w-4 h-4 shrink-0"/><span className="truncate">{u}</span></a>)}</div>})()}</div></div>}<div className="m-4 rounded-2xl overflow-hidden border border-border bg-card"><button onClick={()=>setMembersModal("members")} className="w-full h-14 px-4 flex items-center gap-3 border-b border-border"><Users/><span className="flex-1 text-left">{t.currentMembers}</span><ChevronRight/></button><button onClick={()=>memberUpdate({favorite:!selected.favorite})} className="w-full h-14 px-4 flex items-center gap-3"><Star className={selected.favorite?"fill-current text-[#E5BB70]":"text-muted-foreground"}/><span className="flex-1 text-left">{selected.favorite?(lang==="es"?"Quitar de favoritos":lang==="pt"?"Remover dos favoritos":"Remove from favorites"):(lang==="es"?"Agregar a favoritos":lang==="pt"?"Adicionar aos favoritos":"Add to favorites")}</span><ChevronRight/></button></div>{canManageGroup(selected)&&<div className="m-4 rounded-2xl overflow-hidden border border-border bg-card"><button onClick={()=>setMembersModal("add")} className="w-full h-14 px-4 flex items-center gap-3 border-b border-border"><UserPlus/><span className="flex-1 text-left">{t.addMembers}</span><ChevronRight/></button><button onClick={()=>setMembersModal("admins")} className="w-full h-14 px-4 flex items-center gap-3"><ShieldCheck/><span className="flex-1 text-left">{t.admins}</span><ChevronRight/></button></div>}{canManageGroup(selected)&&<div className="m-4 rounded-2xl overflow-hidden border border-border bg-card"><button onClick={()=>void runInviteMutation("create")} disabled={inviteBusy||!!inviteLink} className="w-full h-14 px-4 flex items-center gap-3 disabled:opacity-60"><Link2/><span className="flex-1 text-left">{inviteLinkLabel}</span><ChevronRight/></button>{inviteLink&&<div className="px-4 pb-4 border-t border-border pt-3"><p className="text-xs text-muted-foreground break-all">{inviteLink}</p><div className="mt-3 flex gap-2"><button onClick={()=>shareInviteLink(inviteLink)} className="flex-1 h-11 rounded-xl bg-[#5C061F] text-[#FFE6B2] font-black flex items-center justify-center gap-2"><Copy className="w-4 h-4"/>{L("Copy / share","Copiar / compartir","Copiar / compartilhar")}</button><button type="button" onClick={()=>void openInviteQr(inviteLink)} className="h-11 rounded-xl border border-border bg-secondary px-3 font-semibold text-foreground">QR</button></div></div>}
  <button type="button" onClick={()=>setRevokeInviteFor(selected.id)} disabled={inviteBusy} className="w-full min-h-11 border-t border-border px-4 py-2 text-left text-sm font-semibold text-destructive disabled:opacity-60">
   {L("Revoke existing invite links","Revocar enlaces de invitación","Revogar links de convite")}
@@ -1345,7 +1359,8 @@ export default function CommunityV2(){
   {chatSearch&&<div className="shrink-0 border-b border-border bg-background px-3 py-2"><div className="h-11 rounded-xl bg-secondary text-foreground border border-border px-3 flex items-center gap-2"><Search className="w-4 h-4 text-zinc-500"/><input autoFocus value={csq} onChange={e=>setCsq(e.target.value)} placeholder={searchMessagesLabel} className="flex-1 bg-transparent outline-none text-sm min-w-0"/><button onClick={()=>{setChatSearch(false);setCsq("")}} aria-label={t.cancel}><X className="w-4 h-4"/></button></div></div>}
   {pinned.length>0&&<div className="shrink-0 px-3 py-2 bg-zinc-950 border-b border-white/10 space-y-1.5">{pinned.slice(0,3).map(p=><div key={p.id} className="flex items-center gap-2"><button onClick={()=>jumpToMsg(p.id)} className="flex-1 min-w-0 flex items-center gap-2 text-left"><Pin className="w-4 h-4 text-[#E5BB70] shrink-0"/><span className="flex-1 min-w-0 truncate text-xs"><b className="text-[#E7BC7B]">{pinnedLabel}</b> <span className="text-zinc-300">{replyPreview(p)}</span></span></button>{canManageGroup(selected)&&<button onClick={()=>togglePin(p)} aria-label={unpinLabel} className="w-7 h-7 rounded-full bg-zinc-900 grid place-items-center shrink-0"><PinOff className="w-3.5 h-3.5 text-zinc-400"/></button>}</div>)}</div>}
   <main className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 pt-3 pb-6 space-y-3.5" style={chatBackgroundStyle}>
-    {msgs.filter(m=>!blocks.includes(m.sender_id)).filter(m=>!csq.trim()||(m.body||"").toLowerCase().includes(csq.trim().toLowerCase())).map((m,mi,arr)=>{
+    {chatSearch&&chatSearchTerm&&chatMessages.length===0&&<p role="status" className="py-7 text-center text-sm text-muted-foreground">{L("No matching messages in this chat.","No hay mensajes que coincidan en este chat.","Nenhuma mensagem correspondente nesta conversa.")}</p>}
+    {chatMessages.map((m,mi,arr)=>{
      const s=senders[m.sender_id]||(m.sender_id===me?.id?{name:me?.name,avatar:me?.avatar}:undefined);
     const time=new Date(m.created_at).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"});
     const canDeleteMessage=m.sender_id===me?.id||canManageGroup(selected);

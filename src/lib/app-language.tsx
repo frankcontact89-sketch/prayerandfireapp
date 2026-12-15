@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 
 export type AppLanguage = "en" | "es" | "pt";
 const storageKey = "pf_lang";
@@ -20,6 +20,7 @@ export function AppLanguageProvider({ children }: { children: ReactNode }) {
     update(next);
     try { localStorage.setItem(storageKey, next); } catch { /* Keep the in-memory preference. */ }
   }, []);
+  useEffect(() => { document.documentElement.lang = language; }, [language]);
   const preference = useMemo(() => ({ language, setLanguage }), [language, setLanguage]);
   return <AppLanguageContext.Provider value={preference}>{children}</AppLanguageContext.Provider>;
 }
