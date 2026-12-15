@@ -9,7 +9,7 @@ on:
         required: true
         default: false
       install_first:
-        description: Internal-only installation before private lab access is enabled; do not use for external builds
+        description: Legacy flag; uploads on the testing branch require this to be false
         type: boolean
         required: false
         default: false
@@ -37,10 +37,28 @@ jobs:
   # Validate required signing inputs on a Linux runner before allocating macOS.
   # This prevents expensive builds from failing late due to missing GitHub secrets.
   signing-preflight:
-    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/test/ios-audio-readiness-2027' && (inputs.upload == false || inputs.staging_ready == true || (inputs.install_first == true && inputs.distribution == 'internal')) }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/test/ios-audio-readiness-2027' && (inputs.upload == false || (inputs.staging_ready == true && inputs.install_first == false)) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@v4
+        if: inputs.upload == true
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        if: inputs.upload == true
+        with:
+          node-version: '22'
+      - name: Verify public staging HTTPS and two isolated QA logins
+        if: inputs.upload == true
+        env:
+          PF_STAGE_URL: ${{ vars.PF_STAGING_SUPABASE_URL }}
+          PF_STAGE_REF: ${{ vars.PF_STAGING_SUPABASE_REF }}
+          PF_STAGE_KEY: ${{ secrets.PF_STAGING_SUPABASE_PUBLISHABLE_KEY }}
+          PF_STAGE_QA_GROUP: ${{ vars.PF_STAGING_QA_GROUP_ID }}
+          PF_STAGE_QA_PASSWORD_A: ${{ secrets.PF_STAGING_QA_PASSWORD_A }}
+          PF_STAGE_QA_PASSWORD_B: ${{ secrets.PF_STAGING_QA_PASSWORD_B }}
+        run: node scripts/testflight-staging-auth.mjs
       - name: Check signing secrets are configured
         if: inputs.upload == true
         env:
@@ -297,7 +315,8 @@ jobs:
       - name: Build Vite web application for isolated staging
         env:
           VITE_PF_ISOLATED_STAGE: "1"
-          PF_INSTALL_FIRST: ${{ inputs.install_first }}
+          PF_UPLOADING: ${{ inputs.upload }}
+          PF_STAGE_REF: ${{ vars.PF_STAGING_SUPABASE_REF }}
           VITE_SUPABASE_URL: ${{ inputs.upload && vars.PF_STAGING_SUPABASE_URL || 'https://pf-compile-only.invalid' }}
           VITE_SUPABASE_PUBLISHABLE_KEY: ${{ inputs.upload && secrets.PF_STAGING_SUPABASE_PUBLISHABLE_KEY || 'sb_publishable_compile_only_fixture' }}
         run: |
@@ -309,7 +328,9 @@ jobs:
           let parsed;
           try { parsed = new URL(url); } catch { fail(); }
           if (url !== parsed.origin || parsed.protocol !== 'https:' || parsed.hostname.endsWith('.localhost') || parsed.hostname === 'localhost' || parsed.hostname.includes('xikmhnulxksadgvzajdk')) fail();
-          if (process.env.PF_INSTALL_FIRST === 'true' && (!/^[a-z0-9][a-z0-9-]*\.[a-z0-9][a-z0-9-]*\.ts\.net$/.test(parsed.hostname) || parsed.port)) fail();
+          if (process.env.PF_UPLOADING === 'true' &&
+              (!/^[a-z0-9]{20}$/.test(process.env.PF_STAGE_REF || '') ||
+               parsed.hostname !== process.env.PF_STAGE_REF + '.supabase.co' || parsed.port)) fail();
           if (!key?.startsWith('sb_publishable_')) {
             let role;
             try { role = JSON.parse(Buffer.from(key.split('.')[1], 'base64url')).role; } catch { fail(); }
