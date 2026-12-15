@@ -2,13 +2,13 @@ name: Read TestFlight status (no upload)
 on:
   workflow_dispatch:
   push:
-    branches: [fix/iphone-community-prayer-qa]
+    branches: [fix/iphone-community-prayer-qa, test/ios-audio-readiness-2027]
     paths: ['.github/workflows/testflight-readback.yml']
 permissions:
   contents: read
 jobs:
   read-only:
-    if: github.ref_name == 'fix/iphone-community-prayer-qa'
+    if: github.ref_name == 'fix/iphone-community-prayer-qa' || github.ref_name == 'test/ios-audio-readiness-2027'
     runs-on: ubuntu-24.04
     timeout-minutes: 4
     steps:
@@ -46,6 +46,15 @@ jobs:
               get('/v1/builds?filter%5Bapp%5D='+appId+'&sort=-uploadedDate&limit=3'),
               get('/v1/apps/'+appId+'/betaGroups?limit=100'),
             ]);
+            if (!Array.isArray(groups.data) || groups.links?.next) throw Error('Incomplete Apple group inventory');
+            const shape=await Promise.all(groups.data.map(async row=>{
+              const p=row.attributes??{};
+              const count=await get('/v1/betaGroups/'+encodeURIComponent(row.id)+'/betaTesters?limit=100&fields%5BbetaTesters%5D=state');
+              return { id:row.id, name:p.name, internal:p.isInternalGroup??null,
+                all:p.hasAccessToAllBuilds??null, publicLink:p.publicLinkEnabled??null,
+                testerCount:count.links?.next?'100+':count.data.length };
+            }));
+            console.log(JSON.stringify({groupInventory:shape}));
             const builds=await Promise.all(latest.data.map(async row=>{
               const attrs=row.attributes;
               const details=attrs.processingState==='VALID' ? (await get('/v1/buildBetaDetails?filter%5Bbuild%5D='+encodeURIComponent(row.id))).data[0]?.attributes : null;
