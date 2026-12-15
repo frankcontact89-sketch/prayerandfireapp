@@ -127,7 +127,11 @@ jobs:
             const payload = b64({iss:process.env.ASC_ISSUER,iat:now,exp:now+300,aud:'appstoreconnect-v1'});
             const unsigned = header+'.'+payload;
             const sig = sign('sha256',Buffer.from(unsigned),{key:pem,dsaEncoding:'ieee-p1363'}).toString('base64url');
-            const r=await fetch(new URL(path,'https://api.appstoreconnect.apple.com'),{method:'GET',redirect:'error',headers:{authorization:'Bearer '+unsigned+'.'+sig},signal:AbortSignal.timeout(15000)});
+            const url = new URL(path,'https://api.appstoreconnect.apple.com');
+            const headers = { authorization:'Bearer '+unsigned+'.'+sig };
+            const r = process.env.PF_PRAYERS_INTERNAL === 'true'
+              ? await (await import('./scripts/testflight-readonly.mjs')).verifiedGet(url, headers, { label: 'App Store Connect' })
+              : await fetch(url,{method:'GET',redirect:'error',headers,signal:AbortSignal.timeout(15000)});
             if (!r.ok) throw Error('App Store Connect HTTP '+r.status);
             return r.json();
           }
@@ -205,7 +209,7 @@ jobs:
     needs: signing-preflight
     # Standard Intel pool: avoid hosted ARM64 capacity cancellations.
     runs-on: macos-15-intel
-    timeout-minutes: 45
+    timeout-minutes: 65
     env:
       APP_BUNDLE_ID: com.frankcontact89.prayerandfiremobile
       APP_VERSION: '1.2'
@@ -353,7 +357,9 @@ jobs:
 
       - name: Verify private Prayers and Auth after npm ci
         if: inputs.prayers_internal == true
-        run: node --experimental-strip-types --test tests/prayers-internal.test.mjs tests/ios-auth-connection.test.mjs
+        run: |
+          node --experimental-strip-types --test tests/prayers-internal.test.mjs tests/ios-auth-connection.test.mjs tests/testflight-prayers-upload.test.mjs
+          python3 tests/testflight-prayers-scope.py
 
       - name: Build Vite web application for the selected internal test profile
         env:
@@ -386,6 +392,7 @@ jobs:
           fi
           npm run build 2>&1 | tee "$RUNNER_TEMP/testflight-diagnostics/vite-build.log"
           test -s dist/prayer-fire-official-logo.webp || { echo "::error::Official logo missing from built web assets"; exit 1; }
+          if [ "$PF_PRAYERS_INTERNAL" = true ]; then python3 scripts/testflight-prayers-scope.py --web-only dist; fi
 
       - name: TypeScript application check
         run: |
@@ -733,8 +740,8 @@ jobs:
           test -n "$IPA_PATH"
           echo "IPA_PATH=$IPA_PATH" >> "$GITHUB_ENV"
 
-      - name: Validate with App Store Connect
-        if: inputs.upload == true
+      - name: Validate isolated staging IPA with App Store Connect
+        if: inputs.upload == true && inputs.prayers_internal != true
         env:
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
         run: |
@@ -798,13 +805,10 @@ jobs:
           PY
           if [ "$PF_PRAYERS_INTERNAL" = true ]; then
             test "$QA_DISTRIBUTION_MODE" = internal
-            node scripts/testflight-prayers-preflight.mjs --check
-            grep -RqF -- 'https://xikmhnulxksadgvzajdk.supabase.co' "$APP/public/assets"
-            grep -RqF -- 'PF_PRAYERS_INTERNAL_AUDIO_V1' "$APP/public/assets"
-            if grep -RqiE -- 'yecywtxbuhfukergbwfc|yufzlqcuvmirniruwyio|[.]app[.]github[.]dev|abba-mobile-bridge-staging|pf-compile-only[.]invalid' "$APP/public/assets"; then
-              echo "::error::Unauthorized backend or full navigation found in the controlled build."
-              exit 1
-            fi
+            node scripts/testflight-prayers-preflight.mjs --policy-only
+            python3 scripts/testflight-prayers-scope.py --signed-app "$APP" \
+              --entitlements "$IPA_DIR/entitlements.plist" --export-options "$RUNNER_TEMP/ExportOptions.plist" \
+              --build "$BUILD_NUMBER" --version "$APP_VERSION"
           else
             grep -RqF -- "$STAGE_URL" "$APP/public"
             if grep -RqiE -- 'xikmhnulxksadgvzajdk|yecywtxbuhfukergbwfc|yufzlqcuvmirniruwyio|[.]app[.]github[.]dev' "$APP/public"; then
@@ -812,6 +816,12 @@ jobs:
               exit 1
             fi
           fi
+      - name: Require explicit Apple validation of the controlled IPA
+        if: inputs.prayers_internal == true
+        env:
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+        run: node scripts/testflight-apple-validate.mjs
+
       - name: Recheck the approved TestFlight audience immediately before upload
         if: inputs.upload == true
         env:
@@ -836,7 +846,11 @@ jobs:
             const payload = b64({iss:process.env.ASC_ISSUER,iat:now,exp:now+300,aud:'appstoreconnect-v1'});
             const unsigned = header+'.'+payload;
             const sig = sign('sha256',Buffer.from(unsigned),{key:pem,dsaEncoding:'ieee-p1363'}).toString('base64url');
-            const r=await fetch(new URL(path,'https://api.appstoreconnect.apple.com'),{method:'GET',redirect:'error',headers:{authorization:'Bearer '+unsigned+'.'+sig},signal:AbortSignal.timeout(15000)});
+            const url = new URL(path,'https://api.appstoreconnect.apple.com');
+            const headers = { authorization:'Bearer '+unsigned+'.'+sig };
+            const r = process.env.PF_PRAYERS_INTERNAL === 'true'
+              ? await (await import('./scripts/testflight-readonly.mjs')).verifiedGet(url, headers, { label: 'App Store Connect' })
+              : await fetch(url,{method:'GET',redirect:'error',headers,signal:AbortSignal.timeout(15000)});
             if (!r.ok) throw Error('App Store Connect HTTP '+r.status);
             return r.json();
           }
@@ -931,17 +945,35 @@ jobs:
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
         run: |
           set -euo pipefail
+          if [ "$PF_PRAYERS_INTERNAL" = true ]; then
+            set +e
+            xcrun altool --upload-app --type ios --file "$IPA_PATH" --apiKey "$APP_STORE_CONNECT_KEY_ID" \
+              --apiIssuer "$APP_STORE_CONNECT_ISSUER_ID" 2>&1 | tee "$RUNNER_TEMP/pf-upload.log"
+            status=${PIPESTATUS[0]}
+            set -e
+            echo "APPLE_UPLOAD_ATTEMPTED=1" >> "$GITHUB_ENV"
+            if [ "$status" -ne 0 ] || ! grep -Eq '^UPLOAD SUCCEEDED with no errors|^No errors.*uploading archive at' "$RUNNER_TEMP/pf-upload.log"; then
+              echo "::warning::Apple upload was attempted but not confirmed. Read back the sole approved build; do not upload again."
+            else
+              echo "APPLE_UPLOAD_ACCEPTED=1" >> "$GITHUB_ENV"
+            fi
+          else
           xcrun altool --upload-app \
             --type ios \
             --file "$IPA_PATH" \
             --apiKey "$APP_STORE_CONNECT_KEY_ID" \
             --apiIssuer "$APP_STORE_CONNECT_ISSUER_ID"
+          fi
 
       - name: Summary
         if: inputs.upload == true
         run: |
           echo "### TestFlight upload submitted" >> "$GITHUB_STEP_SUMMARY"
-          echo "Prayer & Fire ${APP_VERSION} (${BUILD_NUMBER}) was uploaded to App Store Connect for TestFlight processing." >> "$GITHUB_STEP_SUMMARY"
+          if [ "$PF_PRAYERS_INTERNAL" = true ] && [ "${APPLE_UPLOAD_ACCEPTED:-0}" != 1 ]; then
+            echo "Prayer & Fire ${APP_VERSION} (${BUILD_NUMBER}): upload attempted once; waiting for readback." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Prayer & Fire ${APP_VERSION} (${BUILD_NUMBER}) was uploaded to App Store Connect for TestFlight processing." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Read build processing and beta availability
         if: inputs.upload == true
@@ -963,7 +995,11 @@ jobs:
             const now = Math.floor(Date.now()/1000);
             const payload = b64({alg:'ES256',kid:process.env.APP_STORE_CONNECT_KEY_ID,typ:'JWT'})+'.'+b64({iss: process.env.ASC_ISSUER,iat:now,exp:now+600,aud:'appstoreconnect-v1'});
             const signed = sign('sha256',Buffer.from(payload),{key:pem,dsaEncoding:'ieee-p1363'}).toString('base64url');
-            const r = await fetch('https://api.appstoreconnect.apple.com'+path,{headers:{authorization:'Bearer '+payload+'.'+signed},signal:AbortSignal.timeout(15000)});
+            const url = new URL(path,'https://api.appstoreconnect.apple.com');
+            const headers = {authorization:'Bearer '+payload+'.'+signed};
+            const r = process.env.PF_PRAYERS_INTERNAL === 'true'
+              ? await (await import('./scripts/testflight-readonly.mjs')).verifiedGet(url, headers, { label: 'App Store Connect' })
+              : await fetch(url,{headers,signal:AbortSignal.timeout(15000)});
             if (!r.ok) throw Error('App Store Connect HTTP '+r.status);
             return r.json();
           }
@@ -1007,4 +1043,4 @@ jobs:
           fi
           rm -rf -- "$RUNNER_TEMP/export" "$RUNNER_TEMP/PrayerAndFire.xcarchive" "$RUNNER_TEMP/sim-derived" \
             "$RUNNER_TEMP/testflight-diagnostics" "$RUNNER_TEMP/ExportOptions.plist" "$RUNNER_TEMP/xcode-export-help.log"
-          rm -f -- "$RUNNER_TEMP/appstore.mobileprovision" "$RUNNER_TEMP/appstore-profile.plist" "$RUNNER_TEMP/distribution.p12"
+          rm -f -- "$RUNNER_TEMP/pf-upload.log" "$RUNNER_TEMP/appstore.mobileprovision" "$RUNNER_TEMP/appstore-profile.plist" "$RUNNER_TEMP/distribution.p12"

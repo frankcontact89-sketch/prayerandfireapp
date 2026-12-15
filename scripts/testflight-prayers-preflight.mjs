@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { verifiedGet } from "./testflight-readonly.mjs";
 export const origin = "https://xikmhnulxksadgvzajdk.supabase.co";
 
 export function assertPrayersBuild({ event, ref, upload, distribution, isolatedApproval, installFirst, controlled, attempt, visibility }) {
@@ -19,7 +20,7 @@ export function assertPrayersOrigin(contents, env = process.env) {
   return key;
 }
 
-if (process.argv[2] === "--check") {
+if (["--check", "--policy-only"].includes(process.argv[2])) {
   const e = process.env;
   assertPrayersBuild({
     event: e.GITHUB_EVENT_NAME, ref: e.GITHUB_REF, upload: e.PF_UPLOAD, distribution: e.PF_DISTRIBUTION,
@@ -27,7 +28,10 @@ if (process.argv[2] === "--check") {
     attempt: e.GITHUB_RUN_ATTEMPT, visibility: e.PF_VISIBILITY,
   });
   const key = assertPrayersOrigin(readFileSync(".env.production", "utf8"));
-  const response = await fetch(origin + "/auth/v1/health", { headers: { apikey: key }, redirect: "error", signal: AbortSignal.timeout(8000) });
-  assert.equal(response.status, 200, "Original Supabase Health endpoint did not respond successfully");
-  console.log("Authorized internal-only profile and original Supabase HTTPS verified. No account data requested.");
+  if (process.argv[2] === "--check") {
+    await verifiedGet(origin + "/auth/v1/health", { apikey: key }, { label: "Original Supabase health" });
+    console.log("Authorized internal-only profile and original Supabase HTTPS verified. No account data requested.");
+  } else {
+    console.log("Authorized internal-only profile and pinned original Supabase configuration verified offline.");
+  }
 }
