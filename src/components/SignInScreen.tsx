@@ -2,7 +2,8 @@ import React, { useState } from "react";
 import { Eye, EyeOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { supabase } from "@/integrations/supabase/client";
+import { isIsolatedAuth, supabase, usesPrivateAuthNetwork } from "@/integrations/supabase/client";
+import { isAuthConnectionError, withAuthDeadline } from "@/lib/auth-connection";
 import { useToast } from "@/hooks/use-toast";
 
 interface SignInScreenProps {
@@ -10,9 +11,10 @@ interface SignInScreenProps {
   t: (key: string) => string;
   onShowLanguages?: () => void;
   currentLanguage?: string;
+  authRestoreFailed?: boolean;
 }
 
-export function SignInScreen({ setUser, t, currentLanguage = "en" }: SignInScreenProps) {
+export function SignInScreen({ setUser, t, currentLanguage = "en", authRestoreFailed = false }: SignInScreenProps) {
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -21,6 +23,7 @@ export function SignInScreen({ setUser, t, currentLanguage = "en" }: SignInScree
   const [isForgotPassword, setIsForgotPassword] = useState(false);
   const [isForgotUsername, setIsForgotUsername] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
   const [awaitingConfirmation, setAwaitingConfirmation] = useState(false);
   const [resendCooldown, setResendCooldown] = useState(0);
   const { toast } = useToast();
@@ -34,8 +37,21 @@ export function SignInScreen({ setUser, t, currentLanguage = "en" }: SignInScree
     return () => window.clearInterval(id);
   }, [resendCooldown]);
 
-  const showError = (message: string) =>
-    toast({ title: t("error"), description: message, variant: "destructive" });
+  const connectionError = usesPrivateAuthNetwork
+    ? L("Cannot reach the test server. Connect to the approved Tailscale network and try again.",
+        "No se pudo conectar al servidor de pruebas. Conéctate a la red Tailscale autorizada e inténtalo de nuevo.",
+        "Não foi possível acessar o servidor de teste. Conecte-se à rede Tailscale autorizada e tente novamente.")
+    : L("Cannot reach the sign-in server. Check your connection and try again.",
+        "No se pudo conectar al servidor de inicio de sesión. Revisa tu conexión e inténtalo de nuevo.",
+        "Não foi possível acessar o servidor de login. Verifique sua conexão e tente novamente.");
+  const showError = (message: string) => {
+    if (isIsolatedAuth) setAuthError(message);
+    else toast({ title: t("error"), description: message, variant: "destructive" });
+  };
+  const describeError = (error: unknown) => isIsolatedAuth && isAuthConnectionError(error)
+    ? connectionError : friendlyError((error as { message?: string } | null)?.message);
+  const runAuth = <T,>(operation: PromiseLike<T>): PromiseLike<T> =>
+    isIsolatedAuth ? withAuthDeadline(operation) : operation;
 
   const friendlyError = (msg?: string): string => {
     const text = (msg || "").trim();
@@ -71,18 +87,19 @@ export function SignInScreen({ setUser, t, currentLanguage = "en" }: SignInScree
     const normalizedEmail = email.trim().toLowerCase();
     if (!normalizedEmail) return showError(L("Please enter your email.", "Escribe tu correo electrónico.", "Digite seu e-mail."));
     if (resendCooldown > 0) return;
+    setAuthError(null);
     setLoading(true);
     try {
-      const { error } = await supabase.auth.resend({
+      const { error } = await runAuth(supabase.auth.resend({
         type: "signup",
         email: normalizedEmail,
         options: { emailRedirectTo: `${window.location.origin}/` },
-      });
+      }));
       if (error) throw error;
       toast({ title: t("emailSent"), description: t("confirmationEmailResent") });
       setResendCooldown(45);
     } catch (error: any) {
-      showError(friendlyError(error?.message));
+      showError(describeError(error));
       if (/only request this after|rate limit|for security purposes/i.test(error?.message || "")) setResendCooldown(45);
     } finally {
       setLoading(false);
@@ -95,16 +112,17 @@ export function SignInScreen({ setUser, t, currentLanguage = "en" }: SignInScree
 
     const normalizedEmail = email.trim().toLowerCase();
     const normalizedName = displayName.trim();
+    setAuthError(null);
     setLoading(true);
     try {
-      const { data, error } = await supabase.auth.signUp({
+      const { data, error } = await runAuth(supabase.auth.signUp({
         email: normalizedEmail,
         password,
         options: {
           emailRedirectTo: `${window.location.origin}/`,
           data: { full_name: normalizedName, name: normalizedName, username: normalizedName },
         },
-      });
+      }));
       if (error) throw error;
 
       if (data.user && Array.isArray((data.user as any).identities) && (data.user as any).identities.length === 0) {
@@ -116,9 +134,9 @@ export function SignInScreen({ setUser, t, currentLanguage = "en" }: SignInScree
       if (data.user) {
         if (data.session) {
           try {
-            await (supabase as any)
+            await runAuth((supabase as any)
               .from("profiles")
-              .upsert({ id: data.user.id, username: normalizedName, email: normalizedEmail }, { onConflict: "id" });
+              .upsert({ id: data.user.id, username: normalizedName, email: normalizedEmail }, { onConflict: "id" }));
           } catch {}
           setUser(data.user);
           toast({ title: t("welcome"), description: t("accountCreatedSuccessfully") });
@@ -130,8 +148,8 @@ export function SignInScreen({ setUser, t, currentLanguage = "en" }: SignInScree
         }
       }
     } catch (error: any) {
-      console.error("Prayer & Fire sign-up failed:", error);
-      showError(friendlyError(error?.message));
+      if (!isIsolatedAuth) console.error("Prayer & Fire sign-up failed:", error);
+      showError(describeError(error));
     } finally {
       setLoading(false);
     }
@@ -141,17 +159,18 @@ export function SignInScreen({ setUser, t, currentLanguage = "en" }: SignInScree
     const validationError = validateCredentials();
     if (validationError) return showError(validationError);
     const normalizedEmail = email.trim().toLowerCase();
+    setAuthError(null);
     setLoading(true);
     try {
-      const { data, error } = await supabase.auth.signInWithPassword({ email: normalizedEmail, password });
+      const { data, error } = await runAuth(supabase.auth.signInWithPassword({ email: normalizedEmail, password }));
       if (error) throw error;
       if (data.user) {
-        await supabase.auth.getUser();
+        if (!isIsolatedAuth) await supabase.auth.getUser();
         setUser(data.user);
       }
     } catch (error: any) {
       if (/email not confirmed/i.test(error?.message || "")) setAwaitingConfirmation(true);
-      showError(friendlyError(error?.message));
+      showError(describeError(error));
     } finally {
       setLoading(false);
     }
@@ -161,15 +180,16 @@ export function SignInScreen({ setUser, t, currentLanguage = "en" }: SignInScree
     if (isForgotUsername) {
       const normalizedEmail = email.trim().toLowerCase();
       if (!normalizedEmail) return showError(L("Please enter your email.", "Escribe tu correo electrónico.", "Digite seu e-mail."));
+      setAuthError(null);
       setLoading(true);
       try {
-        const { data, error } = await supabase.rpc("get_username_by_email", { _email: normalizedEmail });
+        const { data, error } = await runAuth(supabase.rpc("get_username_by_email", { _email: normalizedEmail }));
         if (error) throw error;
         if (!data) return showError(t("noAccountFound"));
         toast({ title: t("usernameFound"), description: `${t("yourUsernameIs")} ${data}` });
         setIsForgotUsername(false);
       } catch (error: any) {
-        showError(friendlyError(error?.message));
+        showError(describeError(error));
       } finally {
         setLoading(false);
       }
@@ -179,16 +199,17 @@ export function SignInScreen({ setUser, t, currentLanguage = "en" }: SignInScree
     if (isForgotPassword) {
       const normalizedEmail = email.trim().toLowerCase();
       if (!normalizedEmail) return showError(L("Please enter your email.", "Escribe tu correo electrónico.", "Digite seu e-mail."));
+      setAuthError(null);
       setLoading(true);
       try {
-        const { error } = await supabase.auth.resetPasswordForEmail(normalizedEmail, {
+        const { error } = await runAuth(supabase.auth.resetPasswordForEmail(normalizedEmail, {
           redirectTo: `${window.location.origin}/reset-password`,
-        });
+        }));
         if (error) throw error;
         toast({ title: t("emailSent"), description: t("checkEmailResetPassword") });
         setIsForgotPassword(false);
       } catch (error: any) {
-        showError(friendlyError(error?.message));
+        showError(describeError(error));
       } finally {
         setLoading(false);
       }
@@ -259,6 +280,12 @@ export function SignInScreen({ setUser, t, currentLanguage = "en" }: SignInScree
                 {showPassword ? <EyeOff size={21} /> : <Eye size={21} />}
               </button>
             </div>
+          )}
+
+          {(authError || (authRestoreFailed && !loading)) && (
+            <p role="alert" className="text-sm text-destructive">
+              {authError ?? connectionError}
+            </p>
           )}
 
           <Button

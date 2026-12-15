@@ -25,7 +25,8 @@ import { ChristianLibraryScreen, AbbaAcademyPortalScreen } from "@/components/Ch
 import { LibraryArticleScreen } from "@/components/LibraryArticleScreen";
 import { FavoritesScreen } from "@/components/FavoritesScreen";
 
-import { supabase } from "@/integrations/supabase/client";
+import { isIsolatedAuth, supabase } from "@/integrations/supabase/client";
+import { withAuthDeadline } from "@/lib/auth-connection";
 import { releaseThisDeviceBeforeSignOut } from "@/lib/push";
 import { BibleRefProvider, type ParsedRef } from "@/lib/bible-refs";
 import { translations } from "@/config/translations";
@@ -420,6 +421,7 @@ export default function Index() {
   });
 
   const [loading, setLoading] = useState(true);
+  const [authRestoreFailed, setAuthRestoreFailed] = useState(false);
   const [userName] = useState("");
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
@@ -461,9 +463,19 @@ export default function Index() {
 
   useEffect(() => {
     let prevUserId: string | null = null;
+    let active = true;
+    let authRevision = 0;
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((event, currentSession) => {
+      if (!active) return;
+      // An empty INITIAL_SESSION also arrives on restore failures; let getSession report the result.
+      if (isIsolatedAuth && event === "INITIAL_SESSION" && !currentSession) return;
+      authRevision++;
+      if (isIsolatedAuth) {
+        setAuthRestoreFailed(false);
+        setLoading(false);
+      }
       const nextUser = currentSession?.user ?? null;
       setUser(nextUser);
       // Only force Home on a true login transition (no user -> user),
@@ -478,21 +490,27 @@ export default function Index() {
       prevUserId = nextUser?.id ?? null;
     });
 
-    supabase.auth
-      .getSession()
-      .then(({ data: { session } }) => {
+    const startedAtRevision = authRevision;
+    const restore = supabase.auth.getSession();
+    (isIsolatedAuth ? withAuthDeadline(restore) : restore)
+      .then(({ data: { session }, error }) => {
+        if (!active || authRevision !== startedAtRevision) return;
+        if (isIsolatedAuth && error) throw error;
         setUser(session?.user ?? null);
         prevUserId = session?.user?.id ?? null;
-        // Do NOT reset to Home on resume — keep the last visited page.
       })
       .catch(() => {
-        // Never leave the native app stuck on startup if session restore fails.
+        if (!active || authRevision !== startedAtRevision) return;
+        if (isIsolatedAuth) setAuthRestoreFailed(true);
         setUser(null);
         prevUserId = null;
       })
-      .finally(() => setLoading(false));
+      .finally(() => { if (active) setLoading(false); });
 
-    return () => subscription.unsubscribe();
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
   }, []);
 
   const fetchUnreadCount = useCallback(async () => {
@@ -591,6 +609,7 @@ export default function Index() {
         t={t}
         onShowLanguages={() => setShowLanguages(true)}
         currentLanguage={language}
+        authRestoreFailed={authRestoreFailed}
       />
     );
   }
