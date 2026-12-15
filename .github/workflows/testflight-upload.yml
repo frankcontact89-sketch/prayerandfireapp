@@ -700,12 +700,17 @@ jobs:
           test "$#" -eq 1 && test -d "$1/public"
           APP="$1"
           codesign --verify --strict "$APP"
-          codesign -d --entitlements - "$APP" > "$IPA_DIR/entitlements.plist"
+          # Request XML explicitly: modern codesign otherwise displays DER as text.
+          /usr/bin/codesign --display --entitlements - --xml "$APP" |
+            /usr/bin/plutil -convert xml1 -o "$IPA_DIR/entitlements.plist" -
+          /usr/bin/plutil -lint "$IPA_DIR/entitlements.plist"
           security cms -D -i "$APP/embedded.mobileprovision" > "$IPA_DIR/profile.plist"
           python3 - "$APP/Info.plist" "$IPA_DIR/entitlements.plist" "$APP/capacitor.config.json" <<'PY'
           import json, plistlib, sys
           with open(sys.argv[1], "rb") as f: info = plistlib.load(f)
           with open(sys.argv[2], "rb") as f: ent = plistlib.load(f)
+          if not isinstance(ent, dict) or not ent:
+              raise SystemExit("Signed IPA entitlements must be a nonempty property-list dictionary")
           with open(sys.argv[3]) as f: capacitor = json.load(f)
           if ("aps-environment" in ent or ent.get("get-task-allow", False)
               or "remote-notification" in info.get("UIBackgroundModes", [])
