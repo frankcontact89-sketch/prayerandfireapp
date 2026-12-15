@@ -17,7 +17,7 @@ import AccessGate from"@/components/community/AccessGate";
 import CommunityAdminPanel from"@/components/community/CommunityAdminPanel";
 import MembersModal from"@/components/community/MembersModal";
 import AudioBubble from"@/components/community/AudioBubble";
-import VoiceRecorder from"@/components/community/VoiceRecorder";
+import VoiceRecorder,{type VoiceSendOutcome} from"@/components/community/VoiceRecorder";
 import { toast as communityToast } from "sonner";
 import { GENERAL_PRAYER_ROOM_ID, GENERAL_PRAYER_ROOM_NAME } from "@/components/community/generalPrayerRoom";
 import { usePrayerCall } from "@/components/community/usePrayerCall";
@@ -488,6 +488,7 @@ export default function CommunityV2(){
 
  useLayoutEffect(()=>{
   chatMedia.current=null;
+  setRec(false);
   messageLoadSeq.current+=1;
   reactionRequestSeq.current+=1;
   const seed=selected&&me&&inboxUid.current===me.id?groupMemory.current.read(me.id,selected.id):undefined;
@@ -740,29 +741,44 @@ export default function CommunityV2(){
   }
  };
 
- const upload=async(f?:File)=>{
-  if(!f||!selected||!me)return;
-  if(f.size>50*1024*1024){toast(L("Files must be 50 MB or smaller.","Los archivos deben ser de 50 MB o menos.","Os arquivos devem ter no máximo 50 MB."));return}
+ const upload=async(f?:File):Promise<VoiceSendOutcome>=>{
+  if(!f||!selected||!me)return "retryable";
+  if(f.size>50*1024*1024){toast(L("Files must be 50 MB or smaller.","Los archivos deben ser de 50 MB o menos.","Os arquivos devem ter no máximo 50 MB."));return "retryable"}
   const originalReply=replyTo;
   const kind=f.type.startsWith("image/")?"image":f.type.startsWith("video/")?"video":f.type.startsWith("audio/")?"audio":"document";
   const safe=(f.name.replace(/[^\w.-]+/g,"_").replace(/^\.+/,"").slice(-100)||"attachment");
   const path=`${me.id}/${selected.id}/${Date.now()}-${crypto.randomUUID()}-${safe}`;
+  let savingMessage=false;
+  const unconfirmed=()=>{
+   // The insert may have committed. Keep the media and reconcile the chat; do not offer a second insert.
+   refreshAfterWrite(selected.id,me.id);
+   toast(t.voiceSendUnconfirmed);
+   return "unconfirmed" as const;
+  };
   try{
    const{error:uploadError}=await supabase.storage.from("community-media").upload(path,f,{contentType:f.type||"application/octet-stream",upsert:false});
-   if(uploadError){toast(uploadError.message||actionFailedLabel);return}
+   if(uploadError){toast(uploadError.message||actionFailedLabel);return "retryable"}
    const r=originalReply?.id||null;
+   savingMessage=true;
    const{data:inserted,error:messageError}=await db.from("community_messages").insert({group_id:selected.id,sender_id:me.id,media_url:path,media_type:kind,reply_to:r}).select("id").single();
    if(messageError||!inserted?.id){
+    // Only errors that explicitly reject the row make retry/cleanup safe.
+    if(!["42501","23502","23503","23514","22P02"].includes(messageError?.code))return unconfirmed();
     void supabase.storage.from("community-media").remove([path]);
     toast(messageError?.message||actionFailedLabel);
-    return;
+    return "retryable";
    }
    if(selectedGroupIdRef.current===selected.id&&inboxUid.current===me.id){
     setReplyTo(current=>current?.id===originalReply?.id?null:current);
    }
    refreshAfterWrite(selected.id,me.id);
    void dispatchPush({kind:"message",message_id:inserted.id});
-  }catch(e){toast(e instanceof Error?e.message:actionFailedLabel)}
+   return "sent";
+  }catch(e){
+   if(savingMessage)return unconfirmed();
+   toast(e instanceof Error?e.message:actionFailedLabel);
+   return "retryable";
+  }
  };
 
 

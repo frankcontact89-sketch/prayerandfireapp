@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Bell, Camera, Scale, LogOut, Languages, Trash2, Upload, User as UserIcon } from "lucide-react";
+import { Bell, Camera, Scale, LogOut, Languages, Moon, Sun, Trash2, Upload, User as UserIcon } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
@@ -46,6 +46,8 @@ export function SettingsScreen({
   userName,
   userEmail,
   onProfileUpdated,
+  isDarkMode,
+  onToggleDarkMode,
   isGuest,
 }: SettingsScreenProps) {
   const { toast } = useToast();
@@ -436,7 +438,7 @@ export function SettingsScreen({
               className="w-full p-4 flex items-center gap-3 text-left"
             >
               <div className="min-w-0 flex-1">
-                <p className="text-sm font-semibold text-white">
+                <p className="text-sm font-semibold text-card-foreground">
                   {L(language, "Phone & privacy", "Teléfono y privacidad", "Telefone e privacidade")}
                 </p>
                 <p className="mt-1 text-xs text-zinc-500">
@@ -449,10 +451,10 @@ export function SettingsScreen({
                 </p>
               </div>
               <div className="shrink-0 text-right">
-                <div className="text-xs font-semibold text-zinc-300">
+                <div className="text-xs font-semibold text-muted-foreground">
                   {phone ? L(language, "Added", "Agregado", "Adicionado") : L(language, "Not added", "No agregado", "Não adicionado")}
                 </div>
-                <div className="mt-1 text-[11px] text-[#E5BB70]">
+                <div className="mt-1 text-[11px] text-primary dark:text-[#E5BB70]">
                   {phonePanelOpen ? L(language, "Close", "Cerrar", "Fechar") : L(language, "Manage", "Administrar", "Gerenciar")}
                 </div>
               </div>
@@ -466,7 +468,7 @@ export function SettingsScreen({
                     onChange={(e) => setCountryCode(e.target.value)}
                     disabled={savingProfile || !profileReady}
                     aria-label={L(language, "Country code", "Código de país", "Código do país")}
-                    className="h-11 rounded-xl border border-border bg-background px-3 text-sm text-white"
+                    className="h-11 rounded-xl border border-border bg-background px-3 text-sm text-foreground"
                   >
                     {COUNTRY_CODES.map((c) => <option key={c.code} value={c.code}>{c.label}</option>)}
                   </select>
@@ -483,11 +485,11 @@ export function SettingsScreen({
                 {toE164(phone, countryCode) && (
                   <p className="text-xs text-zinc-500">
                     {L(language, "Saved as", "Se guardará como", "Será salvo como")}{" "}
-                    <span className="text-zinc-300">{toE164(phone, countryCode)}</span>
+                    <span className="text-foreground">{toE164(phone, countryCode)}</span>
                   </p>
                 )}
 
-                <label className="flex items-center justify-between gap-3 rounded-xl bg-background/70 px-3 py-3 text-sm text-white">
+                <label className="flex items-center justify-between gap-3 rounded-xl bg-background/70 px-3 py-3 text-sm text-foreground">
                   <div>
                     <div className="font-medium">{L(language, "Private number", "Número privado", "Número privado")}</div>
                     <div className="mt-0.5 text-xs text-zinc-500">
@@ -502,7 +504,7 @@ export function SettingsScreen({
                   />
                 </label>
 
-                <label className="flex items-center justify-between gap-3 rounded-xl bg-background/70 px-3 py-3 text-sm text-white">
+                <label className="flex items-center justify-between gap-3 rounded-xl bg-background/70 px-3 py-3 text-sm text-foreground">
                   <div>
                     <div className="font-medium">{L(language, "Find me by phone", "Encontrarme por teléfono", "Encontrar-me por telefone")}</div>
                     <div className="mt-0.5 text-xs text-zinc-500">
@@ -556,9 +558,19 @@ export function SettingsScreen({
       )}
 
       <div className="space-y-2">
+        <button type="button" role="switch" aria-checked={isDarkMode}
+          aria-label={L(language, "Dark mode", "Modo oscuro", "Modo escuro")}
+          onClick={onToggleDarkMode}
+          className="flex min-h-[68px] w-full items-center gap-3 rounded-xl border border-[#D3AA67]/20 bg-card px-4 py-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          {isDarkMode ? <Moon aria-hidden="true" className="size-6 shrink-0 text-[#D3AA67]" /> : <Sun aria-hidden="true" className="size-6 shrink-0 text-primary" />}
+          <span className="flex-1">
+            <span className="block text-sm font-semibold text-card-foreground">{L(language, "Appearance", "Apariencia", "Aparência")}</span>
+            <span className="block text-xs text-muted-foreground">{isDarkMode ? L(language, "Dark", "Oscuro", "Escuro") : L(language, "Light", "Claro", "Claro")}</span>
+          </span>
+        </button>
         <button onClick={setLanguage} className="w-full bg-card border border-[#D3AA67]/20 rounded-xl px-4 py-3 min-h-[68px] text-left flex items-center gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D3AA67]">
           <Languages className="w-6 h-6 shrink-0 text-[#D3AA67]" />
-          <span className="flex-1"><span className="block text-sm font-semibold text-white">{t("language")}</span><span className="block text-xs text-zinc-400 uppercase">{language || "EN"}</span></span>
+          <span className="flex-1"><span className="block text-sm font-semibold text-card-foreground">{t("language")}</span><span className="block text-xs text-muted-foreground uppercase">{language || "EN"}</span></span>
         </button>
 
         <button
@@ -566,12 +578,12 @@ export function SettingsScreen({
           className="w-full bg-card border border-[#D3AA67]/20 rounded-xl px-4 py-3 min-h-[68px] text-left flex items-center gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D3AA67]"
         >
           <Bell className="w-6 h-6 shrink-0 text-[#D3AA67]" />
-          <span className="flex-1 text-sm font-semibold text-white">{t("notifications")}</span>
+          <span className="flex-1 text-sm font-semibold text-card-foreground">{t("notifications")}</span>
         </button>
 
         <button onClick={onLegalClick} className="w-full bg-card border border-[#D3AA67]/20 rounded-xl px-4 py-3 min-h-[68px] text-left flex items-center gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D3AA67]">
           <Scale className="w-6 h-6 shrink-0 text-[#D3AA67]" />
-          <span className="flex-1 text-sm font-semibold text-white">{t("privacy")}</span>
+          <span className="flex-1 text-sm font-semibold text-card-foreground">{t("privacy")}</span>
         </button>
       </div>
 
@@ -588,7 +600,7 @@ export function SettingsScreen({
         <>
           <button
             onClick={onSignOut}
-            className="w-full bg-card border border-border text-white font-semibold py-2.5 rounded-xl text-sm flex items-center justify-center gap-2"
+            className="w-full bg-card border border-border text-card-foreground font-semibold py-2.5 rounded-xl text-sm flex items-center justify-center gap-2"
           >
             <LogOut className="w-4 h-4" />
             {t("signout")}

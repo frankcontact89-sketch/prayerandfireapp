@@ -30,12 +30,22 @@ export function extForMime(type?: string | null): string {
 const fmt = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 const MAX_SECONDS = 20 * 60;
 
-type Props = { t: Words; onSend: (file: File) => Promise<void> | void; onClose: () => void };
+export type VoiceSendOutcome = "sent" | "retryable" | "unconfirmed";
+
+type Props = { t: Words; onSend: (file: File) => Promise<VoiceSendOutcome>; onClose: () => void };
 
 export default function VoiceRecorder({ t, onSend, onClose }: Props) {
   const [secs, setSecs] = useState(0);
   const [busy, setBusy] = useState(false);
   const [paused, setPaused] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [sendOutcome, setSendOutcome] = useState<Exclude<VoiceSendOutcome, "sent"> | null>(null);
+  const draftFile = useRef<File | null>(null);
+  const sending = useRef(false);
+  const unconfirmed = useRef(false);
+  const mounted = useRef(false);
+  const actions = useRef({ onSend, onClose });
+  actions.current = { onSend, onClose };
   const [level, setLevel] = useState<number[]>(Array(24).fill(4));
   const rec = useRef<MediaRecorder | null>(null);
   const chunks = useRef<Blob[]>([]);
@@ -49,10 +59,38 @@ export default function VoiceRecorder({ t, onSend, onClose }: Props) {
     if (raf.current) cancelAnimationFrame(raf.current);
     stream.current?.getTracks().forEach((x) => x.stop());
     ctx.current?.close().catch(() => {});
+    raf.current = null;
+    stream.current = null;
+    ctx.current = null;
+  };
+
+  const submit = async (file: File) => {
+    if (!mounted.current || sending.current || unconfirmed.current) return;
+    sending.current = true;
+    setBusy(true);
+    setSendOutcome(null);
+    try {
+      let outcome: VoiceSendOutcome;
+      try { outcome = await actions.current.onSend(file); }
+      catch { outcome = "unconfirmed"; }
+      if (!mounted.current) return;
+      if (outcome === "sent") {
+        draftFile.current = null;
+        actions.current.onClose();
+      } else {
+        unconfirmed.current = outcome === "unconfirmed";
+        setSendOutcome(outcome);
+      }
+    } finally {
+      sending.current = false;
+      if (mounted.current) setBusy(false);
+    }
   };
 
   useEffect(() => {
     let alive = true;
+    mounted.current = true;
+    cancelled.current = false;
     (async () => {
       try {
         const s = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -67,9 +105,10 @@ export default function VoiceRecorder({ t, onSend, onClose }: Props) {
         chunks.current = [];
         r.ondataavailable = (e) => e.data.size && chunks.current.push(e.data);
         r.onstop = async () => {
+          if (!alive) return;
           cleanup();
           if (cancelled.current) {
-            onClose();
+            actions.current.onClose();
             return;
           }
           const type = r.mimeType || picked.mime || "audio/mp4";
@@ -78,15 +117,18 @@ export default function VoiceRecorder({ t, onSend, onClose }: Props) {
           ext.current = extForMime(type);
           const blob = new Blob(chunks.current, { type });
           const file = new File([blob], `voice-${Date.now()}.${ext.current}`, { type });
-          setBusy(true);
-          try {
-            await onSend(file);
-          } finally {
-            onClose();
+          if (!file.size) {
+            actions.current.onClose();
+            return;
           }
+          draftFile.current = file;
+          setReady(false);
+          setPaused(true);
+          await submit(file);
         };
         rec.current = r;
         r.start(250);
+        setReady(true);
 
         // live level meter
         const AC: any = (window as any).AudioContext || (window as any).webkitAudioContext;
@@ -106,12 +148,14 @@ export default function VoiceRecorder({ t, onSend, onClose }: Props) {
           raf.current = requestAnimationFrame(tick);
         }
       } catch {
-        onClose();
+        if (alive) actions.current.onClose();
       }
     })();
     return () => {
       alive = false;
+      mounted.current = false;
       cancelled.current = true;
+      draftFile.current = null;
       try {
         if (rec.current && rec.current.state !== "inactive") rec.current.stop();
       } catch {}
@@ -163,8 +207,13 @@ export default function VoiceRecorder({ t, onSend, onClose }: Props) {
   }, []);
 
   const stopAndSend = () => {
+    if (sending.current || unconfirmed.current) return;
+    if (draftFile.current) { void submit(draftFile.current); return; }
     cancelled.current = false;
-    if (rec.current && rec.current.state !== "inactive") rec.current.stop();
+    if (rec.current && rec.current.state !== "inactive") {
+      setReady(false);
+      rec.current.stop();
+    }
   };
   const cancel = () => {
     cancelled.current = true;
@@ -184,8 +233,10 @@ export default function VoiceRecorder({ t, onSend, onClose }: Props) {
   };
 
   return (
-    <div className="flex items-center gap-2 w-full">
-      <button onClick={cancel} aria-label={t.cancel} className="w-11 h-11 rounded-full bg-zinc-900 text-red-300 grid place-items-center shrink-0">
+    <div className="w-full min-w-0">
+      {sendOutcome && <p role="status" className="mb-1 px-2 text-xs text-foreground">{sendOutcome === "retryable" ? t.voiceSendRetry : t.voiceSendUnconfirmed}</p>}
+      <div className="flex items-center gap-2 w-full">
+      <button onClick={cancel} disabled={busy} aria-label={t.cancel} className="w-11 h-11 rounded-full bg-zinc-900 text-red-300 grid place-items-center shrink-0">
         <Trash2 className="w-5 h-5" />
       </button>
       <div className="flex-1 min-w-0 min-h-11 rounded-full bg-zinc-900 border border-amber-400/50 px-2.5 flex items-center gap-2">
@@ -197,18 +248,19 @@ export default function VoiceRecorder({ t, onSend, onClose }: Props) {
             <span key={i} style={{ height: paused ? 4 : h }} className="w-[3px] rounded-full bg-amber-300/80" />
           ))}
         </div>
-        <button onClick={togglePause} aria-label={paused ? t.resume : t.pause} className="w-9 h-9 rounded-full bg-black/40 text-amber-200 grid place-items-center shrink-0">
+        {ready && <button onClick={togglePause} aria-label={paused ? t.resume : t.pause} className="w-9 h-9 rounded-full bg-black/40 text-amber-200 grid place-items-center shrink-0">
           {paused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
-        </button>
+        </button>}
       </div>
       <button
         onClick={stopAndSend}
-        disabled={busy}
-        aria-label={t.send}
+        disabled={busy || (!ready && sendOutcome !== "retryable")}
+        aria-label={sendOutcome === "retryable" ? t.retry : t.send}
         className="w-11 h-11 rounded-full bg-amber-400 text-zinc-950 grid place-items-center shrink-0 disabled:opacity-60"
       >
         <Send className="w-5 h-5" />
       </button>
+      </div>
     </div>
   );
 }
