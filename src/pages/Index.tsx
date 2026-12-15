@@ -7,6 +7,7 @@ import { SignInScreen } from "@/components/SignInScreen";
 import { EventsScreen } from "@/components/EventsScreen";
 import { SettingsScreen } from "@/components/SettingsScreen";
 import { AdminPanel } from "@/components/AdminPanel";
+import { usePrimaryAdminAccess } from "@/hooks/useUserRole";
 import { SocialLinksScreen } from "@/components/SocialLinksScreen";
 import { NotificationsScreen } from "@/components/NotificationsScreen";
 import { LegalCenter } from "@/components/LegalCenter";
@@ -410,6 +411,7 @@ export default function Index() {
 
   const [loading, setLoading] = useState(true);
   const [authRestoreFailed, setAuthRestoreFailed] = useState(false);
+  const adminAccess = usePrimaryAdminAccess(user?.id, page === "settings" || page === "admin");
   const [userName] = useState("");
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
@@ -698,7 +700,8 @@ export default function Index() {
             setLanguage={() => setShowLanguages(true)}
             userName={userName}
             userEmail={user?.email || ""}
-            onAdminClick={() => setPage("admin")}
+            canOpenAdmin={adminAccess.isAdmin}
+            onAdminClick={() => { if (adminAccess.isAdmin) setPage("admin"); }}
             onNotificationsClick={openNotifications}
             onLegalClick={() => setPage("legal")}
             onProfileUpdated={updateHeaderAvatar}
@@ -731,7 +734,7 @@ export default function Index() {
           />
         )}
         {page === "events" && <EventsScreen t={t} onBack={() => setPage(eventsOrigin)} />}
-        {page === "admin" && <AdminPanel t={t} onBack={() => setPage("settings")} />}
+        {page === "admin" && <AdminPanel t={t} {...adminAccess} onBack={() => setPage("settings")} />}
         {page === "notifications" && <NotificationsScreen t={t} onBack={() => setPage("settings")} />}
         {page === "legal" && <LegalCenter t={t} onBack={() => setPage("settings")} />}
 

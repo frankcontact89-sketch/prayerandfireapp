@@ -1,3 +1,4 @@
+import { coalesceRefresh } from "@/components/community/coalesceRefresh";
 import LivePrayerPreview from "@/components/community/LivePrayerPreview";
 import { previewParticipants, type PreviewParticipant } from "@/components/community/prayerPresencePreview";
 import { createConversationMemory } from "@/components/community/conversationMemory";
@@ -150,6 +151,7 @@ export default function CommunityV2(){
  const[sending,setSending]=useState(false);
  const sendingRef=useRef(false);
  // A message confirmation must not clear a composer from another conversation.
+ const groupRefreshRef=useRef<{uid:string; id:string; refresh:()=>void}|null>(null);
  const selectedGroupIdRef=useRef<string|null>(null);
  selectedGroupIdRef.current=selected?.id??null;
  const[chatAppearanceOpen,setChatAppearanceOpen]=useState(false);
@@ -468,13 +470,14 @@ export default function CommunityV2(){
 
  useEffect(()=>{if(!selected||!me)return;
   const groupId=selected.id, uid=me.id;
-  let timer:ReturnType<typeof setTimeout>|undefined;
-  let active=true;
-  const refresh=()=>{
-   if(!active||timer!==undefined)return;
-   timer=setTimeout(()=>{timer=undefined;void loadMsgs(groupId,uid)},32);
-  };
-  void loadMsgs(groupId,uid);
+  const history=coalesceRefresh(
+   ()=>loadMsgs(groupId,uid),
+   ()=>toast(L("Could not load messages. Please try again.","No se pudieron cargar los mensajes. Inténtalo de nuevo.","Não foi possível carregar as mensagens. Tente novamente.")),
+  );
+  const scope={uid,id:groupId,refresh:history.refresh};
+  groupRefreshRef.current=scope;
+  const refresh=history.refresh;
+  void history.start();
   const c=supabase.channel(`chat:${uid}:${groupId}`).on("postgres_changes",{event:"*",schema:"public",table:"community_messages",filter:`group_id=eq.${groupId}`},refresh)
    .subscribe(status=>{if(status==="SUBSCRIBED")refresh()});
   const rc=supabase.channel(`rx:${uid}:${groupId}`).on("postgres_changes",{event:"*",schema:"public",table:"community_reactions"},(payload:any)=>{
@@ -486,7 +489,8 @@ export default function CommunityV2(){
   document.addEventListener("visibilitychange",onReturn);
   window.addEventListener("online",onReturn);
   return()=>{
-   active=false;clearTimeout(timer);
+   history.stop();
+   if(groupRefreshRef.current===scope)groupRefreshRef.current=null;
    document.removeEventListener("visibilitychange",onReturn);window.removeEventListener("online",onReturn);
    messageLoadSeq.current+=1;reactionRequestSeq.current+=1;visibleMessageIds.current=[];
    void supabase.removeChannel(c);void supabase.removeChannel(rc);
@@ -672,6 +676,12 @@ export default function CommunityV2(){
  // Server-side push dispatch. Credentials stay on the server; failures never block chat.
  const dispatchPush=async(payload:any)=>{if(import.meta.env.VITE_PF_ISOLATED_STAGE === "1")return;try{await supabase.functions.invoke("community-push",{body:payload})}catch{/* push is best-effort */}};
 
+ // The author must see a confirmed write even if the WebSocket missed it.
+ const refreshAfterWrite=(id:string,uid:string)=>{
+  const scope=groupRefreshRef.current;
+  if(inboxUid.current===uid&&scope?.id===id&&scope.uid===uid)scope.refresh();
+ };
+
  const send=async()=>{
   if(sendingRef.current||!draft.trim()||!selected||!me)return;
   const body=draft.trim().slice(0,10000);
@@ -690,10 +700,11 @@ export default function CommunityV2(){
    }
    // Users can switch chats while the insert is in flight. Only clear the
    // composer if the originating conversation is still selected.
-   if(selectedGroupIdRef.current===sentGroupId){
+   if(selectedGroupIdRef.current===sentGroupId&&inboxUid.current===me.id){
     setDraft(current=>current.trim()===body?"":current);
     setReplyTo(current=>current?.id===originalReply?.id?null:current);
    }
+   refreshAfterWrite(sentGroupId,me.id);
    void dispatchPush({kind:"message",message_id:inserted.id});
   }catch(e){
    toast(e instanceof Error?e.message:actionFailedLabel);
@@ -705,20 +716,24 @@ export default function CommunityV2(){
  const upload=async(f?:File)=>{
   if(!f||!selected||!me)return;
   if(f.size>50*1024*1024){toast(L("Files must be 50 MB or smaller.","Los archivos deben ser de 50 MB o menos.","Os arquivos devem ter no máximo 50 MB."));return}
+  const originalReply=replyTo;
   const kind=f.type.startsWith("image/")?"image":f.type.startsWith("video/")?"video":f.type.startsWith("audio/")?"audio":"document";
   const safe=(f.name.replace(/[^\w.-]+/g,"_").replace(/^\.+/,"").slice(-100)||"attachment");
   const path=`${me.id}/${selected.id}/${Date.now()}-${crypto.randomUUID()}-${safe}`;
   try{
    const{error:uploadError}=await supabase.storage.from("community-media").upload(path,f,{contentType:f.type||"application/octet-stream",upsert:false});
    if(uploadError){toast(uploadError.message||actionFailedLabel);return}
-   const r=replyTo?.id||null;
+   const r=originalReply?.id||null;
    const{data:inserted,error:messageError}=await db.from("community_messages").insert({group_id:selected.id,sender_id:me.id,media_url:path,media_type:kind,reply_to:r}).select("id").single();
    if(messageError||!inserted?.id){
     void supabase.storage.from("community-media").remove([path]);
     toast(messageError?.message||actionFailedLabel);
     return;
    }
-   setReplyTo(null);
+   if(selectedGroupIdRef.current===selected.id&&inboxUid.current===me.id){
+    setReplyTo(current=>current?.id===originalReply?.id?null:current);
+   }
+   refreshAfterWrite(selected.id,me.id);
    void dispatchPush({kind:"message",message_id:inserted.id});
   }catch(e){toast(e instanceof Error?e.message:actionFailedLabel)}
  };

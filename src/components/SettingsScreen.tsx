@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from "react";
-import { useUserRole } from "@/hooks/useUserRole";
 import { Bell, Camera, Scale, LogOut, Languages, Trash2, Upload, User as UserIcon } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
@@ -24,6 +23,7 @@ interface SettingsScreenProps {
   userName: string;
   userEmail: string;
   onAdminClick: () => void;
+  canOpenAdmin: boolean;
   onNotificationsClick: () => void;
   onLegalClick: () => void;
   onSignOut: () => void;
@@ -39,6 +39,7 @@ export function SettingsScreen({
   language,
   setLanguage,
   onAdminClick,
+  canOpenAdmin,
   onNotificationsClick,
   onLegalClick,
   onSignOut,
@@ -47,7 +48,6 @@ export function SettingsScreen({
   onProfileUpdated,
   isGuest,
 }: SettingsScreenProps) {
-  const { isAdmin } = useUserRole();
   const { toast } = useToast();
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -575,7 +575,7 @@ export function SettingsScreen({
         </button>
       </div>
 
-      {isAdmin && !isGuest && (
+      {canOpenAdmin && !isGuest && (
         <button
           onClick={onAdminClick}
           className="w-full bg-[#5C061F] border border-[#D3AA67]/35 text-[#FFE6B2] font-semibold py-3 rounded-xl text-sm"

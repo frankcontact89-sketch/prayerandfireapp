@@ -25,6 +25,10 @@ test("English → Spanish → Portuguese → English retains QA profile, groups,
     let groupJoin = 0;
     let joinedMuted;
     const voiceActions = [];
+    const chat = [];
+    let historyReads = 0;
+    let releaseFirstHistory;
+    const firstHistory = new Promise(resolve => { releaseFirstHistory = resolve; });
     let individuallyMuted = [];
     let requests = [guest];
     let massMuted = false;
@@ -126,6 +130,20 @@ test("English → Spanish → Portuguese → English retains QA profile, groups,
         activity.auth++;
         if (activity.denied) return route.fulfill({ status: 404, headers, json: { msg: "Staging transport unavailable" } });
       }
+      if (path === "community_messages" && url.searchParams.get("group_id") === `eq.${gid}` && method === "GET") {
+        const snapshot = [...chat];
+        if (++historyReads === 1) await firstHistory;
+        return route.fulfill({ status: 200, headers, json: snapshot });
+      }
+      if (path === "community_messages" && method === "POST") {
+        const record = route.request().postDataJSON();
+        assert.equal(record.group_id, gid);
+        assert.equal(record.sender_id, uid);
+        const message = { ...record, id: "30000000-0000-4000-8000-000000000001", created_at: new Date().toISOString() };
+        chat.push(message);
+        // Confirm REST but deliberately do not emit the Realtime notification.
+        return route.fulfill({ status: 201, headers, json: { id: message.id } });
+      }
       if (path === "profiles") activity.profiles++;
       if (path === "greek_words") return route.fulfill({ status: 503, headers });
       let data = rows[path] ?? [];
@@ -144,6 +162,25 @@ test("English → Spanish → Portuguese → English retains QA profile, groups,
     groupObserver(presence());
     await shown(button("Join prayer in QA Stable Group"));
     await page.getByRole("button").filter({ has: page.getByText("QA Stable Group", { exact: true }) }).first().click();
+    await shown(page.getByPlaceholder("Message Prayer & Fire"));
+    for (let attempt = 0; historyReads === 0 && attempt < 50; attempt++) await page.waitForTimeout(40);
+    assert.equal(historyReads, 1);
+    try {
+      for (let i = 0; i < 8; i++) {
+        await page.evaluate(() => window.dispatchEvent(new Event("online")));
+        await page.waitForTimeout(45);
+      }
+      assert.equal(historyReads, 1, "reconnect hints cannot start overlapping chat history requests");
+    } finally {
+      releaseFirstHistory();
+    }
+    for (let attempt = 0; historyReads === 1 && attempt < 50; attempt++) await page.waitForTimeout(40);
+    assert.equal(historyReads, 2, "reconnect burst queues one follow-up");
+    const composer = page.getByPlaceholder("Message Prayer & Fire");
+    await composer.fill("Confirmed without WebSocket");
+    await button("Send").click();
+    await shown(page.getByText("Confirmed without WebSocket", { exact: true }));
+    assert.equal(await composer.inputValue(), "");
     let preview = page.getByRole("region", { name: "Prayer live" });
     await shown(preview.getByText("1 connected", { exact: true }));
     await shown(preview.getByText("Fixture speaker", { exact: true }));
