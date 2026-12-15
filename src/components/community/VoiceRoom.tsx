@@ -5,7 +5,6 @@ import { isPrayerPeerMuted, readPrayerVoicePolicy, type PrayerVoicePolicy } from
 import { createPrayerSpeakingPresence } from "./prayerSpeakingPresence";
 import { GENERAL_PRAYER_ROOM_ID } from "./generalPrayerRoom";
 import { createPrayerFloatLimiter, MAX_VISIBLE_PRAYER_FLOATS, PRAYER_FLOATS, type PrayerFloat, decodePrayerReaction, localizedReaction, prayerReactionText, PRAYER_EMOJIS, PRAYER_PHRASES, type PrayerReaction } from "./prayerReactions";
-import DirectMessages from "./DirectMessages";
 import "./prayerFloatingReactions.css";
 import { createPortal } from "react-dom";
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type MutableRefObject } from "react";
@@ -72,17 +71,14 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
   const voiceInFlight = useRef(false);
   const nativeCall = useRef<string>();
   const [authority, setAuthority] = useState({ admin: false, moderator: false });
-  const [moderationStatus, setModerationStatus] = useState<"saving" | "saved" | "error" | "confirm">();
+  const [moderationStatus, setModerationStatus] = useState<"saving" | "saved" | "error">();
+  const [removeTarget, setRemoveTarget] = useState<string>();
   const [turnNotice, setTurnNotice] = useState(false);
   const lastTurn = useRef<string>();
   const removedParticipants = useRef(new Set<string>());
   const closeRoomRef = useRef(onClose);
   closeRoomRef.current = onClose;
-  const [directPerson, setDirectPerson] = useState<string>();
   const [profileOpen, setProfileOpen] = useState(false);
-  const [contactError, setContactError] = useState(false);
-  const [localMutes, setLocalMutes] = useState<Set<string>>(() => new Set());
-  const localMutesRef = useRef(new Set<string>());
   const [blockedUsers, setBlockedUsers] = useState<Set<string>>(() => new Set());
   const blockedUsersRef = useRef(new Set<string>());
   const [menu, setMenu] = useState<"reactions" | "route" | "participants" | null>(null);
@@ -181,7 +177,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
     blockedUsersRef.current = next;
     setBlockedUsers(next);
     for (const [id, audio] of audioNodes.current) {
-      audio.muted = next.has(id) || localMutesRef.current.has(id) || isPrayerPeerMuted(voiceRef.current, id);
+      audio.muted = next.has(id) || isPrayerPeerMuted(voiceRef.current, id);
     }
   }, []);
 
@@ -342,7 +338,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
           if (nativeCall.current) void prayerAudioRoute.requestSystemMute({ id: nativeCall.current, muted: true }).catch(() => {});
         }
         for (const [id, audio] of audioNodes.current) {
-          audio.muted = blockedUsersRef.current.has(id) || localMutesRef.current.has(id) || isPrayerPeerMuted(policy, id);
+          audio.muted = blockedUsersRef.current.has(id) || isPrayerPeerMuted(policy, id);
         }
         if (handRef.current !== policy.requested) {
           handRef.current = policy.requested;
@@ -384,6 +380,8 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
   }, [refreshModeration]);
 
   const moderate = async (id: string, action: "turn" | "moderator" | "remove") => {
+    if (!connected || !authority.moderator || (action === "moderator" && !authority.admin)) return;
+    setRemoveTarget(undefined);
     setModerationStatus("saving");
     try {
       const { error } = await supabase.rpc("prayer_room_moderate", { _room: groupId, _target: id, _action: action });
@@ -471,7 +469,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
         document.body.appendChild(el);
         audioNodes.current.set(id, el);
       }
-      el.muted = localMutesRef.current.has(id) || blockedUsersRef.current.has(id) || isPrayerPeerMuted(voiceRef.current, id);
+      el.muted = blockedUsersRef.current.has(id) || isPrayerPeerMuted(voiceRef.current, id);
       el.srcObject = remoteAudio;
       const playRemote = () => {
         if (peers.current.get(id) !== pc) return;
@@ -889,6 +887,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
 
   const voiceAction = async (action: "mute" | "mute_all" | "request" | "cancel" | "grant" | "deny", target: string | null = null) => {
     if (!connected || !voiceRef.current || voiceInFlight.current) return;
+    if (action !== "request" && action !== "cancel" && !authority.moderator) return;
     const version = generation.current;
     const cancelled = () => generation.current !== version;
     voiceInFlight.current = true;
@@ -1110,7 +1109,11 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
   const buttonClass = "grid size-11 place-items-center rounded-full bg-secondary text-foreground focus-visible:ring-2 focus-visible:ring-primary";
   const activeTone = "bg-[#5C061F] text-white ring-[#B7893E]";
   const handTone = "bg-[#E5BB70] text-[#361321] ring-[#98702D]";
-  const closeMenu = () => setMenu(null);
+  const closeParticipantActions = () => {
+    setSelectedPerson(undefined);
+    setProfileOpen(false);
+  };
+  const closeMenu = () => { setMenu(null); setRemoveTarget(undefined); };
   const sendReaction = (reaction: PrayerReaction) => {
     closeMenu();
     const active = channel.current;
@@ -1169,7 +1172,8 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
   }
 
   return (
-    <div className="fixed inset-0 z-[150] flex items-end justify-center bg-black/35" onClick={() => { if (menu) closeMenu(); }}>
+    <div className="fixed inset-0 z-[150] flex items-end justify-center bg-black/35" onClick={event => { if (menu) closeMenu(); if (event.target === event.currentTarget) closeParticipantActions(); }}
+      onKeyDown={event => { if (event.key === "Escape" && selectedPerson) closeParticipantActions(); }}>
       <section role="dialog" aria-modal="true" aria-label={labels.title}
         className="relative flex h-[min(78dvh,720px)] min-h-0 w-full max-w-2xl flex-col rounded-t-[2rem] bg-background px-3 text-foreground shadow-2xl sm:px-5"
         style={{ paddingBottom: "max(12px, env(safe-area-inset-bottom))" }}>
@@ -1178,7 +1182,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
         </div>
         <header className="grid shrink-0 grid-cols-[44px_minmax(0,1fr)_44px] items-start gap-2 border-b border-border pb-3 text-center">
           <button type="button" className={buttonClass} aria-label={t("Minimize call", "Minimizar llamada", "Minimizar chamada")}
-            onClick={() => { closeMenu(); onMinimize(); }}><ChevronDown size={20} /></button>
+            onClick={() => { closeMenu(); closeParticipantActions(); onMinimize(); }}><ChevronDown size={20} /></button>
           <div className="min-w-0">
             <h2 className="truncate text-lg font-semibold">{name}</h2>
             <p className="text-xs font-medium text-foreground" role="status">
@@ -1187,11 +1191,32 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
             {connected && <p className="text-xs text-muted-foreground tabular-nums">{count} · {duration}</p>}
           </div>
           <button type="button" className={buttonClass} aria-label={labels.participants} aria-expanded={menu === "participants"}
-            onClick={event => { event.stopPropagation(); setMenu(current => current === "participants" ? null : "participants"); }}><Users size={18} /></button>
+            onClick={event => { event.stopPropagation(); closeParticipantActions(); setRemoveTarget(undefined); setMenu(current => current === "participants" ? null : "participants"); }}><Users size={18} /></button>
         </header>
         {menu === "participants" && <ul onClick={event => event.stopPropagation()} className="absolute inset-x-3 top-24 z-10 max-h-[45%] overflow-auto rounded-2xl border border-border bg-popover p-3 shadow-lg" aria-label={labels.participants}>
-          {participants.map(person => <li key={person.id} className="flex min-h-10 items-center justify-between gap-2 border-b border-border text-sm last:border-0">
-            <span className="flex min-w-0 items-center gap-2"><span className="truncate">{profiles[person.id]?.username || person.name}</span>{(person.id === userId ? hand : person.hand) && <Hand size={15} className="shrink-0 text-[#B7893E]" aria-label={labels.raised} />}</span>{(person.id === userId ? muted : person.muted) ? <MicOff size={15} /> : <Mic size={15} />}
+          {participants.map(person => <li key={person.id} className="border-b border-border py-1 text-sm last:border-0">
+            <div className="flex min-h-10 items-center justify-between gap-2">
+              <span className="flex min-w-0 items-center gap-2"><span className="truncate">{profiles[person.id]?.username || person.name}</span>{(person.id === userId ? hand : person.hand) && <Hand size={15} className="shrink-0 text-[#B7893E]" aria-label={labels.raised} />}</span>
+              {(person.id === userId ? muted : person.muted || isPrayerPeerMuted(voicePolicy, person.id)) ? <MicOff size={15} /> : <Mic size={15} />}
+            </div>
+            {connected && authority.moderator && person.id !== userId && import.meta.env.VITE_PF_PRAYERS_INTERNAL !== "1" && (
+              <div className="flex flex-wrap gap-x-1">
+                {(voicePolicy ? voicePolicy.requests.has(person.id) : person.hand) &&
+                  <button type="button" disabled={moderationStatus === "saving"} className="min-h-11 rounded-lg px-2 hover:bg-secondary"
+                    onClick={() => voicePolicy ? void voiceAction("grant", person.id) : void moderate(person.id, "turn")}>{t("Give the floor", "Dar la palabra", "Dar a palavra")}</button>}
+                {voicePolicy?.requests.has(person.id) &&
+                  <button type="button" disabled={moderationStatus === "saving"} className="min-h-11 rounded-lg px-2 hover:bg-secondary"
+                    onClick={() => void voiceAction("deny", person.id)}>{t("Decline request", "Rechazar solicitud", "Recusar pedido")}</button>}
+                {authority.admin &&
+                  <button type="button" disabled={moderationStatus === "saving"} className="min-h-11 rounded-lg px-2 hover:bg-secondary"
+                    onClick={() => void moderate(person.id, "moderator")}>{t("Make moderator", "Asignar moderador", "Nomear moderador")}</button>}
+                <button type="button" disabled={moderationStatus === "saving"} className="min-h-11 rounded-lg px-2 text-destructive hover:bg-secondary"
+                  onClick={() => setRemoveTarget(removeTarget === person.id ? undefined : person.id)}>{removeTarget === person.id ? t("Cancel removal", "Cancelar retiro", "Cancelar remoção") : t("Remove from room", "Retirar de la sala", "Remover da sala")}</button>
+                {removeTarget === person.id &&
+                  <button type="button" disabled={moderationStatus === "saving"} className="min-h-11 rounded-lg px-2 font-semibold text-destructive hover:bg-secondary"
+                    onClick={() => void moderate(person.id, "remove")}>{t("Confirm removal", "Confirmar retiro", "Confirmar remoção")}</button>}
+              </div>
+            )}
           </li>)}
         </ul>}
         {connected && hand && (
@@ -1226,7 +1251,8 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
               const reaction = reactions[person.id];
               const talking = !isMuted && !blockedUsers.has(person.id) && speaking.has(person.id);
               return <div key={person.id} className={`relative flex min-w-0 flex-col items-center gap-2 px-1 ${participants.length === 1 ? "basis-full" : "basis-1/3"}`}>
-                <button type="button" disabled={local || import.meta.env.VITE_PF_PRAYERS_INTERNAL === "1"} aria-label={displayName} onClick={() => { setSelectedPerson(person.id); setProfileOpen(false); setContactError(false); setModerationStatus(undefined); }}
+                <button type="button" disabled={import.meta.env.VITE_PF_PRAYERS_INTERNAL === "1"} aria-label={displayName} aria-expanded={selectedPerson === person.id}
+                  onClick={() => { closeMenu(); setSelectedPerson(current => current === person.id ? undefined : person.id); setProfileOpen(false); if (moderationStatus !== "saving") setModerationStatus(undefined); }}
                   className={`relative grid place-items-center rounded-full bg-[#5C061F] font-semibold text-[#FFE6B2] size-[clamp(3.75rem,22vw,6rem)] text-xl sm:text-2xl ${talking ? "ring-2 ring-[#BB8A3E] ring-offset-2 ring-offset-background" : ""}`}>
                   {talking && <span aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-full ring-2 ring-[#C39143] motion-safe:animate-ping" />}
                   {displayName.trim().split(/\s+/).slice(0, 2).map(word => word[0]).join("").toUpperCase()}
@@ -1256,74 +1282,33 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
           <button type="button" className="min-h-11 rounded-lg bg-secondary px-3 text-foreground" disabled={moderationStatus === "saving"}
             onClick={() => void voiceAction("mute_all")}>{t("Mute everyone", "Silenciar a todos", "Silenciar todos")}</button>
           {voicePolicy.requests.size > 0 && <span>{t("Requests:", "Solicitudes:", "Pedidos:")} {voicePolicy.requests.size}</span>}
-          {!selectedPerson && moderationStatus === "error" && <span role="alert">{t("Action could not be confirmed", "No se pudo confirmar la acción", "Não foi possível confirmar a ação")}</span>}
         </div>}
         {voicePolicy?.ownMuted && <p role="status" className="text-center text-xs">{t("A moderator muted your microphone. You can still listen and request to speak.", "Un moderador silenció tu micrófono. Puedes seguir escuchando y pedir la palabra.", "Um moderador silenciou seu microfone. Você ainda pode ouvir e pedir a palavra.")}</p>}
         {selectedPerson && participants.some(person => person.id === selectedPerson) && (
-          <div className="mb-2 max-h-[35%] shrink-0 overflow-y-auto rounded-xl border border-border bg-card p-3">
-            <p className="truncate font-semibold">{profiles[selectedPerson]?.username || participants.find(person => person.id === selectedPerson)?.name}</p>
-            <button type="button" className="min-h-11 px-2 text-sm" disabled={blockedUsers.has(selectedPerson)} onClick={() => {
-              const next = new Set(localMutesRef.current);
-              if (next.has(selectedPerson)) next.delete(selectedPerson);
-              else next.add(selectedPerson);
-              localMutesRef.current = next;
-              setLocalMutes(next);
-              const audio = audioNodes.current.get(selectedPerson);
-              if (audio) audio.muted = next.has(selectedPerson) || blockedUsersRef.current.has(selectedPerson) || isPrayerPeerMuted(voiceRef.current, selectedPerson);
-            }}>{localMutes.has(selectedPerson)
-              ? t("Restore audio for me", "Restaurar audio para mí", "Restaurar áudio para mim")
-              : t("Mute for me", "Silenciar para mí", "Silenciar para mim")}</button>
-            <button type="button" className="min-h-11 px-2 text-sm" aria-expanded={profileOpen} onClick={() => setProfileOpen(show => !show)}>
-              {t("View profile", "Ver perfil", "Ver perfil")}
-            </button>
-            {authority.moderator && <>
-              {voicePolicy ? <>
+          <div role="group" aria-label={t("Participant actions", "Acciones del participante", "Ações do participante")}
+            className="mx-auto mb-2 w-full max-w-sm shrink-0 rounded-xl border border-border bg-card p-1.5 shadow-sm">
+            <div className="flex flex-wrap items-center justify-center gap-1">
+              {connected && voicePolicy && authority.moderator && selectedPerson !== userId &&
                 <button type="button" disabled={moderationStatus === "saving" || isPrayerPeerMuted(voicePolicy, selectedPerson)}
-                  className="min-h-11 rounded-lg bg-secondary px-2 text-sm" onClick={() => void voiceAction("mute", selectedPerson)}>
-                  {t("Mute microphone", "Silenciar micrófono", "Silenciar microfone")}
-                </button>
-                {voicePolicy.requests.has(selectedPerson) && <>
-                  <button type="button" disabled={moderationStatus === "saving"} className="min-h-11 px-2 text-sm"
-                    onClick={() => void voiceAction("grant", selectedPerson)}>{t("Give the floor", "Dar la palabra", "Dar a palavra")}</button>
-                  <button type="button" disabled={moderationStatus === "saving"} className="min-h-11 px-2 text-sm"
-                    onClick={() => void voiceAction("deny", selectedPerson)}>{t("Decline request", "Rechazar solicitud", "Recusar pedido")}</button>
-                </>}
-              </> : <button type="button" disabled={moderationStatus === "saving"} className="min-h-11 px-2 text-sm" onClick={() => void moderate(selectedPerson, "turn")}>{t("Give the floor", "Dar la palabra", "Dar a palavra")}</button>}
-              {authority.admin && <button type="button" disabled={moderationStatus === "saving"} className="min-h-11 px-2 text-sm" onClick={() => void moderate(selectedPerson, "moderator")}>{t("Make moderator", "Asignar moderador", "Nomear moderador")}</button>}
-              <button type="button" disabled={moderationStatus === "saving"} className="min-h-11 px-2 text-sm text-destructive" onClick={() => setModerationStatus(moderationStatus === "confirm" ? undefined : "confirm")}>{moderationStatus === "confirm" ? t("Cancel removal", "Cancelar retiro", "Cancelar remoção") : t("Remove from room", "Retirar de la sala", "Remover da sala")}</button>
-              {moderationStatus === "confirm" && <button type="button" className="min-h-11 px-2 text-sm font-semibold text-destructive" onClick={() => void moderate(selectedPerson, "remove")}>{t("Confirm removal", "Confirmar retiro", "Confirmar remoção")}</button>}
-              {moderationStatus === "saved" && <p role="status" className="text-sm">{t("Action applied", "Acción aplicada", "Ação aplicada")}</p>}
-              {moderationStatus === "error" && <p role="alert" className="text-sm text-destructive">{t("Action could not be applied", "No se pudo aplicar la acción", "Não foi possível aplicar a ação")}</p>}
-            </>}
-            {!blockedUsers.has(selectedPerson) && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(selectedPerson) && <button type="button" className="min-h-11 px-2 text-sm" onClick={() => setDirectPerson(selectedPerson)}>
-              {t("Private message", "Mensaje privado", "Mensagem privada")}
-            </button>}
-            {nativePrayerAudio && <button type="button" className="min-h-11 px-2 text-sm" onClick={() => {
-              const displayName = profiles[selectedPerson]?.username || participants.find(person => person.id === selectedPerson)?.name;
-              if (displayName) {
-                setContactError(false);
-                void prayerAudioRoute.presentContact({ name: displayName }).catch(() => setContactError(true));
-              }
-            }}>{t("Add contact", "Agregar contacto", "Adicionar contato")}</button>}
-            {blockedUsers.has(selectedPerson) && <p role="status" className="text-sm">{t("User blocked", "Usuario bloqueado", "Usuário bloqueado")}</p>}
-            {contactError && <p role="alert" className="text-sm text-destructive">{t("Could not open Contacts", "No se pudo abrir Contactos", "Não foi possível abrir Contatos")}</p>}
+                  className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 text-sm font-medium hover:bg-secondary disabled:opacity-60"
+                  onClick={() => void voiceAction("mute", selectedPerson)}>
+                  <MicOff size={16} aria-hidden="true" />{t("Mute microphone", "Silenciar micrófono", "Silenciar microfone")}
+                </button>}
+              <button type="button" className="min-h-11 rounded-lg px-3 text-sm font-medium hover:bg-secondary" aria-expanded={profileOpen} onClick={() => setProfileOpen(show => !show)}>
+                {t("View profile", "Ver perfil", "Ver perfil")}
+              </button>
+            </div>
             {profileOpen && (
-              <div className="mb-1 flex items-center gap-2 rounded-lg bg-secondary p-2">
-                {profiles[selectedPerson]?.avatar_url && <img src={profiles[selectedPerson].avatar_url!} alt="" className="size-10 rounded-full object-cover"
+              <div className="flex items-center gap-2 rounded-lg bg-secondary p-2">
+                {(profiles[selectedPerson]?.avatar_url || (selectedPerson === userId && userAvatar)) && <img src={(profiles[selectedPerson]?.avatar_url || userAvatar)!} alt="" className="size-10 rounded-full object-cover"
                   onError={event => { event.currentTarget.hidden = true; }} />}
                 <span className="truncate text-sm">{profiles[selectedPerson]?.username || participants.find(person => person.id === selectedPerson)?.name}</span>
               </div>
             )}
-            <button type="button" className="min-h-11 px-2 text-sm" onClick={() => setSelectedPerson(undefined)}>
-              {t("Close", "Cerrar", "Fechar")}
-            </button>
           </div>
         )}
-        {directPerson && !blockedUsers.has(directPerson) && <DirectMessages
-          key={directPerson} otherId={directPerson} userId={userId}
-          name={profiles[directPerson]?.username || participants.find(person => person.id === directPerson)?.name || labels.participants}
-          language={language} onClose={() => setDirectPerson(undefined)}
-        />}
+        {authority.moderator && moderationStatus === "saved" && <p role="status" className="mb-1 text-center text-xs">{t("Action applied", "Acción aplicada", "Ação aplicada")}</p>}
+        {authority.moderator && moderationStatus === "error" && <p role="alert" className="mb-1 text-center text-xs text-destructive">{t("Action could not be applied", "No se pudo aplicar la acción", "Não foi possível aplicar a ação")}</p>}
         {floatingReactions.length > 0 && <div aria-hidden="true" className="pointer-events-none absolute bottom-20 right-1 top-20 z-[1] w-[4.5rem] overflow-hidden">
           {floatingReactions.map(({ id, emoji }) => <span key={id} className="pf-prayer-float"
             style={{ "--pf-float-left": `${9 + id % 4 * 11}px`, "--pf-float-drift": `${(id % 5 - 2) * 6}px` } as CSSProperties}

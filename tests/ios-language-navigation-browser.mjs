@@ -28,6 +28,7 @@ test("English → Spanish → Portuguese → English retains QA profile, groups,
     let individuallyMuted = [];
     let requests = [guest];
     let massMuted = false;
+    let groupAuthority = { admin: true, moderator: true };
     const gid = "20000000-0000-4000-8000-000000000001";
     const user = { id: uid, email: "qa@example.invalid", aud: "authenticated", role: "authenticated" };
     const session = { access_token: ["e30", Buffer.from(JSON.stringify({ sub: uid, exp: Math.floor(Date.now()/1000)+3600 })).toString("base64url"), "fixture"].join("."), refresh_token: "fixture", token_type: "bearer", expires_at: Math.floor(Date.now()/1000)+3600, expires_in: 3600, user };
@@ -105,7 +106,7 @@ test("English → Spanish → Portuguese → English retains QA profile, groups,
       }
       if (path === "prayer_room_controls" && route.request().postDataJSON()?._room === gid) {
         return route.fulfill({ status: 200, headers, json: {
-          admin: true, moderator: true, removed_users: [], voice_version: 1, mic_muted: false, voice_requested: false,
+          ...groupAuthority, removed_users: [], voice_version: 1, mic_muted: false, voice_requested: false,
           voice_requests: requests, mic_muted_users: individuallyMuted,
           mute_all_active: massMuted, mute_all_exempt_users: [uid], turn_at: null,
         } });
@@ -162,15 +163,41 @@ test("English → Spanish → Portuguese → English retains QA profile, groups,
     assert.equal(notices.length, 0);
     groupCall(presence());
     await shown(button("Fixture speaker"));
-    await button("Fixture speaker").click();
-    await shown(button("Mute microphone"));
-    await button("Mute microphone").click();
+    const participant = button("Fixture speaker");
+    const actions = page.getByRole("group", { name: "Participant actions" });
+    const actionLabels = async () => (await actions.getByRole("button").allTextContents()).map(label => label.trim());
+    await participant.click();
+    await shown(button("Mute microphone", actions));
+    assert.deepEqual(await actionLabels(), ["Mute microphone", "View profile"]);
+    await button("View profile", actions).click();
+    await shown(actions.getByText("Fixture speaker", { exact: true }));
+    assert.equal(voiceActions.length, 0, "viewing a profile never issues a voice command");
+    await button("Mute microphone", actions).click();
     await shown(page.getByText("Action applied", { exact: true }));
-    assert.equal(await button("Mute microphone").isEnabled(), false);
-    await button("Give the floor").click();
-    await shown(page.getByText("Action applied", { exact: true }));
-    assert.equal(await button("Give the floor").count(), 0);
-    await button("Close").click();
+    assert.equal(await button("Mute microphone", actions).isEnabled(), false);
+    await participant.click();
+    await actions.waitFor({ state: "hidden" });
+    await button("Participants").click();
+    const roster = page.getByRole("list", { name: "Participants" });
+    await button("Give the floor", roster).click();
+    await button("Give the floor", roster).waitFor({ state: "hidden" });
+    await button("Participants").click();
+    groupAuthority = { admin: false, moderator: true };
+    await button("Participants").click();
+    await button("Make moderator", roster).waitFor({ state: "hidden", timeout: 7000 });
+    await button("Participants").click();
+    await participant.click();
+    assert.deepEqual(await actionLabels(), ["Mute microphone", "View profile"]);
+    groupAuthority = { admin: false, moderator: false };
+    await button("Mute microphone", actions).waitFor({ state: "hidden", timeout: 7000 });
+    assert.deepEqual(await actionLabels(), ["View profile"]);
+    assert.equal(await button("Mute everyone").count(), 0);
+    await button("View profile", actions).click();
+    await shown(actions.getByText("Fixture speaker", { exact: true }));
+    await page.keyboard.press("Escape");
+    await actions.waitFor({ state: "hidden" });
+    groupAuthority = { admin: true, moderator: true };
+    await shown(button("Mute everyone"));
     await button("Mute everyone").click();
     await page.waitForFunction(() => [...document.querySelectorAll("button")].some(e => e.textContent.trim() === "Mute everyone" && !e.disabled));
     assert.deepEqual(voiceActions.map(a => [a._action, a._target]), [["mute", guest], ["grant", guest], ["mute_all", null]]);
