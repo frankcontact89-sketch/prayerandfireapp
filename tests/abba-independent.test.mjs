@@ -92,6 +92,31 @@ test("Academy app opens and navigates linked enrollment, resolves media and relo
   assert.equal(rows.abba_lesson_progress.length, 0, "Expired enrollment wrote no data");
   enrollment.expires_at = null;
 
+  const link = rows.abba_mobile_identity_links[0];
+  link.revoked_at = "2026-12-01T00:00:00Z";
+  try {
+    // A signed-in Prayer & Fire user is not automatically an Academy student.
+    // Revoking the verified identity link leaves only course catalog metadata.
+    const view = await (await request(url, { headers: auth })).json();
+    assert.deepEqual(view, { status: "link_required", courses: [course] });
+    const response = await call({ action: "lesson_content", lesson_id: first.id });
+    assert.deepEqual(await response.json(), view);
+    assert.equal(rows.abba_lesson_progress.length, 0);
+  } finally { link.revoked_at = null; }
+
+  for (const releaseAt of ["2999-01-01T00:00:00Z", "infinity", "invalid-import-date"]) {
+    second.release_at = releaseAt;
+    try {
+      const view = await (await request(url, { headers: auth })).json();
+      assert.deepEqual(view.lessons.map(row => row.id), [first.id]);
+      assert.deepEqual(view.lessons[0].videos, []);
+      assert.deepEqual(view.lessons[0].attachments, []);
+      assert.equal((await call({ action: "lesson_content", lesson_id: second.id })).status, 403);
+      assert.equal((await call({ action: "save_position", lesson_id: second.id, position_seconds: 20 })).status, 403);
+      assert.equal(rows.abba_lesson_progress.length, 0);
+    } finally { second.release_at = null; }
+  }
+
   course.is_published = false;
   try {
     const access = await (await request(url, { headers: auth })).json();

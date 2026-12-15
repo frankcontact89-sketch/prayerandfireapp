@@ -14,6 +14,15 @@ const cors = (origin: string) => ({
   "Vary": "Origin",
   "Content-Type": "application/json"
 });
+// Only an explicit NULL or a valid, already-reached date can release a lesson.
+// Keep the direct lesson endpoint and the catalog consistent.
+function lessonIsReleased(releaseAt: unknown, now: number): boolean {
+  if (releaseAt === null) return true;
+  if (typeof releaseAt !== "string") return false;
+  const instant = Date.parse(releaseAt);
+  return Number.isFinite(instant) && instant <= now;
+}
+
 Deno.serve(async (req: Request) => {
   const origin = req.headers.get("origin") ?? "";
   const headers = cors(origin);
@@ -71,7 +80,7 @@ Deno.serve(async (req: Request) => {
       const parent = entitledCourses.find(c => c.id === lesson?.course_id);
       if (!lesson || !lesson.is_published || !parent ||
         lesson.lesson_number > parent.total_lessons ||
-        (lesson.release_at && Date.parse(lesson.release_at) > now)) {
+        !lessonIsReleased(lesson.release_at, now)) {
         return json({ error: "Lesson unavailable" }, 403);
       }
       if (data.action === "lesson_content") {
@@ -136,7 +145,7 @@ Deno.serve(async (req: Request) => {
     const limits = new Map(entitledCourses.map(c => [c.id, c.total_lessons]));
     const lessons = (lessonRows ?? []).filter(l =>
       l.lesson_number <= (limits.get(l.course_id) ?? 0) &&
-      (!l.release_at || Date.parse(l.release_at) <= now))
+      lessonIsReleased(l.release_at, now))
       .map(({ id, course_id, lesson_number, title, description, duration_minutes, summary }) =>
         ({ id, course_id, lesson_number, title, description, duration_minutes, summary, videos: [], attachments: [] }));
     const lessonIds = lessons.map(l => l.id);
