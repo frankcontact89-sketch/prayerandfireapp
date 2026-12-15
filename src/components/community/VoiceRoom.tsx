@@ -39,7 +39,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
   const [muted, setMuted] = useState(true);
   const [hand, setHand] = useState(false);
   const [participants, setParticipants] = useState<Participant[]>([]);
-  const [status, setStatus] = useState("Connecting…");
+  const [status, setStatus] = useState<"connecting" | "connected" | "failure" | "session" | "audio" | "denied" | "interrupted" | "microphone">("connecting");
   const [connected, setConnected] = useState(false);
   useEffect(() => {
     onConnectedRoomChange?.(connected ? groupId : undefined);
@@ -107,6 +107,18 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
     : language === "pt"
     ? { connecting: "Conectando…", connected: "Conectado", you: "Você", title: "Sala de oração", mute: "Silenciar", unmute: "Ativar microfone", leave: "Sair", raised: "Mão levantada", hand: "Levantar a mão", participants: "Participantes", retry: "Tentar novamente", failure: "Não foi possível conectar. Verifique a conexão e as permissões da sala." }
     : { connecting: "Connecting…", connected: "Connected", you: "You", title: "Prayer room", mute: "Mute", unmute: "Unmute", leave: "Leave", raised: "Hand raised", hand: "Raise hand", participants: "Participants", retry: "Retry connection", failure: "Could not connect. Check your connection and room permissions." };
+
+  const statusLabel = status === "session"
+    ? t("Your session expired. Please sign in again.", "Tu sesión expiró. Inicia sesión de nuevo.", "Sua sessão expirou. Entre novamente.")
+    : status === "audio"
+    ? t("Could not activate iPhone audio.", "No se pudo activar el audio del iPhone.", "Não foi possível ativar o áudio do iPhone.")
+    : status === "denied"
+    ? t("Room access denied", "Acceso a la sala denegado", "Acesso à sala negado")
+    : status === "interrupted"
+    ? t("Connection interrupted. Reconnecting…", "Conexión interrumpida. Reconectando…", "Conexão interrompida. Reconectando…")
+    : status === "microphone"
+    ? t("Allow microphone access in Settings to join the room.", "Permite el acceso al micrófono en Ajustes para entrar a la sala.", "Permita o acesso ao microfone nos Ajustes para entrar na sala.")
+    : labels[status];
 
   const publishPresence = useCallback(() => channel.current?.track({
     name: userName, hand: handRef.current, muted: mutedRef.current, startedAt: joinedAt.current,
@@ -519,7 +531,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
       setMuted(true);
       setConnected(false);
     };
-    const fail = (code: string, retry = false, message = labels.failure) => {
+    const fail = (code: string, retry = false, message: typeof status = "failure") => {
       if (cancelled || generation.current !== thisGeneration) return;
       diagnose(code);
       release();
@@ -548,7 +560,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
       setMuted(true);
       setHand(false);
       handRef.current = false;
-      setStatus(labels.connecting);
+      setStatus("connecting");
       try {
         if (!window.RTCPeerConnection) throw new Error("Live audio is not supported on this device");
         // Finish leaving the old channel before reading the current session.
@@ -557,7 +569,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
         phase = "authentication";
         const { data: sessionData, error: authError } = await supabase.auth.getSession();
         if (authError || !sessionData.session?.access_token) {
-          fail("SESSION_UNAVAILABLE", false, language === "es" ? "Tu sesión expiró. Inicia sesión de nuevo." : language === "pt" ? "Sua sessão expirou. Entre novamente." : "Your session expired. Please sign in again.");
+          fail("SESSION_UNAVAILABLE", false, "session");
           return;
         }
         // Let Realtime use the Supabase client's current access token callback.
@@ -567,7 +579,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
           phase = "audio-session";
           try { await prayerAudioRoute.prepare(); }
           catch {
-            fail("AUDIO_SESSION_ACTIVATION_FAILED", false, t("Could not activate iPhone audio.", "No se pudo activar el audio del iPhone.", "Não foi possível ativar o áudio do iPhone."));
+            fail("AUDIO_SESSION_ACTIVATION_FAILED", false, "audio");
             return;
           }
         }
@@ -728,20 +740,18 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
               reconnectAttempts.current = 0;
               setFailed(false);
               setConnected(true);
-              setStatus(labels.connected);
+              setStatus("connected");
             } catch { fail("PRESENCE_EXCEPTION", true); }
           } else if (state === "CHANNEL_ERROR" || state === "TIMED_OUT" || state === "CLOSED") {
             const denied = /unauthori[sz]ed|permission|forbidden/i.test(error?.message ?? "");
-            fail(denied ? "CHANNEL_PERMISSION_DENIED" : state, !denied, denied ? t('Room access denied', 'Acceso a la sala denegado', 'Acesso à sala negado') : t('Connection interrupted. Reconnecting…', 'Conexión interrumpida. Reconectando…', 'Conexão interrompida. Reconectando…'));
+            fail(denied ? "CHANNEL_PERMISSION_DENIED" : state, !denied, denied ? "denied" : "interrupted");
           }
         });
         subscribeTimer = setTimeout(() => fail("ROOM_JOIN_TIMEOUT", true), 20000);
       } catch (error) {
         const reason = error instanceof Error ? error.name : "";
         const micDenied = reason === "NotAllowedError" || reason === "PermissionDeniedError";
-        fail(micDenied ? "MICROPHONE_PERMISSION_DENIED" : "ROOM_START_FAILED", false, micDenied
-          ? (language === "es" ? "Permite el acceso al micrófono en Ajustes para entrar a la sala." : language === "pt" ? "Permita o acesso ao microfone nos Ajustes para entrar na sala." : "Allow microphone access in Settings to join the room.")
-          : labels.failure);
+        fail(micDenied ? "MICROPHONE_PERMISSION_DENIED" : "ROOM_START_FAILED", false, micDenied ? "microphone" : "failure");
       }
     };
     const stopOnOffline = () => fail("NETWORK_OFFLINE", true);
@@ -768,7 +778,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
       audioContext.current = null;
       connecting.current = false;
     };
-  }, [groupId, userId, userName, notifyOnStart, inviteUserIds, inviteGroupIds, getPeer, getIceServers, flushIce, send, disposePeer, attempt, channelClosed, analyseAudio, showReaction, publishPresence, setPeerState, t, language, labels.connecting, labels.connected, labels.failure, stopCapture, attachCaptureToPeer]);
+  }, [groupId, userId, userName, notifyOnStart, inviteUserIds, inviteGroupIds, getPeer, getIceServers, flushIce, send, disposePeer, attempt, channelClosed, analyseAudio, showReaction, publishPresence, setPeerState, stopCapture, attachCaptureToPeer]);
 
   const [handUpdating, setHandUpdating] = useState(false);
   const [handError, setHandError] = useState(false);
@@ -1031,7 +1041,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
         </span>
         <span className="min-w-0 flex-1">
           <span className="block truncate text-xs font-semibold">{name}</span>
-          <span className="block truncate text-xs text-muted-foreground">{audioStatus || (connected ? `${count} · ${duration}` : status)}</span>
+          <span className="block truncate text-xs text-muted-foreground">{audioStatus || (connected ? `${count} · ${duration}` : statusLabel)}</span>
         </span>
       </button>
       <button type="button" className="grid size-11 place-items-center rounded-full bg-secondary" disabled={!connected} aria-label={muted ? labels.unmute : labels.mute} aria-pressed={!muted}
@@ -1056,7 +1066,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
           <div className="min-w-0">
             <h2 className="truncate text-lg font-semibold">{name}</h2>
             <p className="text-xs font-medium text-foreground" role="status">
-              {connected ? activeLabel : status === "Connecting…" ? labels.connecting : status}
+              {connected ? activeLabel : statusLabel}
             </p>
             {connected && <p className="text-xs text-muted-foreground tabular-nums">{count} · {duration}</p>}
           </div>

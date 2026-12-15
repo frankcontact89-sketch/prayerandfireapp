@@ -21,7 +21,8 @@ import { usePrayerCall } from "@/components/community/usePrayerCall";
 import ReactionEmojiPicker from"@/components/community/ReactionEmojiPicker";
 import ImageViewer from"@/components/community/ImageViewer";
 import ChatAppearanceModal,{readChatPrefs,wallpaperCss,type ChatPrefs}from"@/components/community/ChatAppearanceModal";
-import{dict,getLang}from"@/components/community/i18n";
+import { useAppLanguage } from "@/lib/app-language";
+import{dict}from"@/components/community/i18n";
 import{isBlockedContent}from"@/lib/content-filter";
 import SafetyRulesModal from"@/components/community/SafetyRulesModal";
 import PushToggle from"@/components/community/PushToggle";
@@ -29,7 +30,8 @@ import{ackDelivered,pushPreferred,resumePush,takePushOpen}from"@/lib/push";
 
 
 
-type Group=CreatedGroup&{stamp?:string;role?:string;createdBy?:string;muted?:boolean;mutedUntil?:string|null;archived?:boolean;favorite?:boolean;memberCount?:number;description?:string};
+type GroupPreview={own:boolean; name?:string; body?:string; media:boolean};
+type Group=CreatedGroup&{preview?:GroupPreview;stamp?:string;role?:string;createdBy?:string;muted?:boolean;mutedUntil?:string|null;archived?:boolean;favorite?:boolean;memberCount?:number;description?:string};
 type DirectThread={id:string;username:string|null;avatar_url:string|null;body:string;created_at:string;unread:number};
 // Process memory only: no message bodies, expiring media links or cached permissions.
 let inboxCache:{uid:string;stamp:number;groups:Group[];direct:DirectThread[]}|null=null;
@@ -48,7 +50,7 @@ type Rx={user_id:string;emoji:string};
 
 export default function CommunityV2(){
  const brandLogo = useBrandLogo();
- const lang=getLang();
+ const {language:lang}=useAppLanguage();
  const t=dict[lang];
  const emojiTitle=lang==="es"?"Elige una reacción":lang==="pt"?"Escolha uma reação":"Choose a reaction";
  const forwardLabel=lang==="es"?"Enviar / Reenviar":lang==="pt"?"Enviar / Encaminhar":"Send / Forward";
@@ -223,6 +225,13 @@ export default function CommunityV2(){
   return true;
  },[]);
 
+ const groupSubtitle=(group:Group)=>{
+  const preview=group.preview;
+  const text=preview?.body||(preview?.media?t.media:"");
+  if(text&&preview)return `${preview.own?t.you:preview.name||t.member}: ${text}`;
+  return group.description||(group.memberCount===undefined?"":`${group.memberCount} ${group.memberCount===1?t.member:t.members}`);
+ };
+
  const loadGroups=useCallback(async(uid:string)=>{
   if(inboxUid.current!==uid)return;
   const seq=++groupFetchSeq.current;
@@ -247,7 +256,7 @@ export default function CommunityV2(){
    const previousById=new Map(previous.map(g=>[g.id,g]));
    return quickRows.map(row=>{
     const old=previousById.get(row.id);
-    return old?{...row,avatar:old.avatar,subtitle:old.description===row.description?old.subtitle:row.subtitle,memberCount:old.memberCount,unread:old.unread,stamp:old.stamp,lastTime:old.lastTime}:row;
+    return old?{...row,avatar:old.avatar,preview:old.preview,memberCount:old.memberCount,unread:old.unread,stamp:old.stamp,lastTime:old.lastTime}:row;
    });
   });setListLoading(false);
   // One summary row per group; never pull message/read history over the network
@@ -262,9 +271,8 @@ export default function CommunityV2(){
     const source=(g||[]).find((group:any)=>group.id===row.id);
     const stamp=details.last_created_at||row.stamp;
     const count=Number(details.member_count);
-    const text=details.last_body||(details.last_media_type?t.media:"");
-    const author=details.last_sender_id===uid?L("You","Tú","Você"):(details.last_sender_name||t.member);
-    return {...row,stamp,subtitle:text?`${author}: ${text}`:row.description||`${count} ${count===1?t.member:t.members}`,
+    const preview={own:details.last_sender_id===uid,name:details.last_sender_name,body:details.last_body,media:!!details.last_media_type};
+    return {...row,stamp,preview,
      lastTime:stamp?new Date(stamp).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}):row.lastTime,
      unread:Number(details.unread_count),memberCount:count,avatar:source?.avatar_url?await signed(source.avatar_url):undefined};
    }));
@@ -291,21 +299,19 @@ export default function CommunityV2(){
   let lastSenderNames=new Map<string,string>();
   if(lastSenderIds.length){
    const{data:lastProfiles}=await db.from("profiles").select("id,username").in("id",lastSenderIds);
-   lastSenderNames=new Map((lastProfiles||[]).map((p:any)=>[p.id,p.username||t.member]));
+   lastSenderNames=new Map((lastProfiles||[]).map((p:any)=>[p.id,p.username]));
   }
   if(!current())return;
   const rows=await Promise.all((g||[]).map(async(x:any)=>{
    const z:any=mm.get(x.id)||{};
    const{count}=await db.from("community_group_members").select("*",{count:"exact",head:true}).eq("group_id",x.id);
    const last=lastBy[x.id];
-   const rawPreview=last?(last.body||(last.media_type?t.media:"")):"";
-   const senderLabel=last?(last.sender_id===uid?L("You","Tú","Você"):(lastSenderNames.get(last.sender_id)||t.member)):"";
-   const preview=last&&rawPreview?`${senderLabel}: ${rawPreview}`:rawPreview;
+   const preview=last?{own:last.sender_id===uid,name:lastSenderNames.get(last.sender_id),body:last.body,media:!!last.media_type}:undefined;
    const stamp=last?last.created_at:x.updated_at;
-   return{id:x.id,name:x.name,subtitle:preview||x.description||`${count||0} ${(count||0)===1?t.member:t.members}`,description:x.description||"",stamp,unread:unreadBy[x.id]||0,lastTime:new Date(stamp).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}),avatar:x.avatar_url?await signed(x.avatar_url):undefined,createdBy:x.created_by,role:z.role,muted:z.muted,mutedUntil:z.muted_until||null,archived:z.archived,favorite:z.favorite,memberCount:count||0};
+   return{id:x.id,name:x.name,subtitle:x.description||"",preview,description:x.description||"",stamp,unread:unreadBy[x.id]||0,lastTime:new Date(stamp).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}),avatar:x.avatar_url?await signed(x.avatar_url):undefined,createdBy:x.created_by,role:z.role,muted:z.muted,mutedUntil:z.muted_until||null,archived:z.archived,favorite:z.favorite,memberCount:count||0};
   }));
   if(current()){setGroups(rows);setListLoading(false)}
- },[t.member,t.members,t.media]);
+ },[]);
 
 
  const loadDiscover=useCallback(async()=>{
@@ -390,21 +396,28 @@ export default function CommunityV2(){
   setTimeout(()=>{if(request===messageLoadSeq.current)end.current?.scrollIntoView({behavior:"smooth"})},30);
  },[me?.id,loadSenders,loadReactions]);
 
+ const [sessionCheckFailed,setSessionCheckFailed]=useState(false);
+ const [sessionCheckAttempt,setSessionCheckAttempt]=useState(0);
  useEffect(()=>{
   let alive=true;
   let authEpoch=0;
   const bootstrap=async()=>{
    const request=++authEpoch;
    const current=()=>alive&&request===authEpoch;
-   const{data:{user}}=await supabase.auth.getUser();
+   const{data:{user},error}=await supabase.auth.getUser();
    if(!current())return;
+   if(error&&error.name!=="AuthSessionMissingError"&&error.status!==401&&error.status!==403){
+    setSessionCheckFailed(true);
+    return;
+   }
+   setSessionCheckFailed(false);
    if(!user){inboxCache=null;setAccess("none");return}
    inboxUid.current=user.id;
    const cached=inboxCache;
    if(cached?.uid===user.id&&Date.now()-cached.stamp<inboxTtl){
     setGroups(cached.groups);setDirectThreads(cached.direct);setListLoading(false);
    }else{inboxCache=null;setGroups([]);setDirectThreads([]);setListLoading(true)}
-   setMe({id:user.id,name:user.email?.split("@")[0]||t.member});
+   setMe({id:user.id,name:user.email?.split("@")[0]||""});
    // Any authenticated member can view their own RLS-protected conversations.
    // Administrative actions stay denied until fresh authorization arrives.
    setAccess("approved");
@@ -415,7 +428,7 @@ export default function CommunityV2(){
     db.from("community_blocks").select("blocked_id").eq("blocker_id",user.id),
    ]);
    if(!current()||inboxUid.current!==user.id)return;
-   setMe({id:user.id,name:p?.username||user.email?.split("@")[0]||t.member,avatar:p?.avatar_url});
+   setMe({id:user.id,name:p?.username||user.email?.split("@")[0]||"",avatar:p?.avatar_url});
    setBlocks((bl||[]).map((row:any)=>row.blocked_id));
   };
   let authRestart: ReturnType<typeof setTimeout> | undefined;
@@ -432,12 +445,12 @@ export default function CommunityV2(){
   });
   void bootstrap();
   return()=>{alive=false;clearTimeout(authRestart);inboxUid.current=null;groupFetchSeq.current+=1;directFetchSeq.current+=1;subscription.unsubscribe()};
- },[loadAccess,loadGroups,t.member]);
+ },[loadAccess,loadGroups,sessionCheckAttempt]);
 
  useEffect(()=>{
   const uid=me?.id;
   if(!uid||uid!==inboxUid.current||listLoading||listError||directListError||access!=="approved")return;
-  inboxCache={uid,stamp:Date.now(),groups:groups.map(group=>({...group,role:undefined,createdBy:undefined,avatar:undefined,subtitle:group.description||""})),direct:directThreads.map(thread=>({...thread,avatar_url:null,body:""}))};
+  inboxCache={uid,stamp:Date.now(),groups:groups.map(group=>({...group,role:undefined,createdBy:undefined,avatar:undefined,subtitle:group.description||"",preview:undefined})),direct:directThreads.map(thread=>({...thread,avatar_url:null,body:""}))};
  },[access,directListError,directThreads,groups,listError,listLoading,me?.id]);
 
 
@@ -506,13 +519,13 @@ export default function CommunityV2(){
   const ch=supabase.channel(`typing:${selected.id}`,{config:{broadcast:{self:false}}})
    .on("broadcast",{event:"typing"},({payload}:any)=>{
     if(!payload?.id||payload.id===me.id)return;
-    setTyping(v=>({...v,[payload.id]:{name:payload.name||t.member,at:Date.now()}}));
+    setTyping(v=>({...v,[payload.id]:{name:payload.name||"",at:Date.now()}}));
    })
    .subscribe();
   typingChannel.current=ch;
   const iv=window.setInterval(()=>setTyping(v=>{const now=Date.now();const next:typeof v={};let changed=false;Object.entries(v).forEach(([k,x])=>{if(now-x.at<4000)next[k]=x;else changed=true});return changed?next:v}),1500);
   return()=>{window.clearInterval(iv);typingChannel.current=null;supabase.removeChannel(ch)};
- },[selected?.id,me?.id,t.member]);
+ },[selected?.id,me?.id]);
 
  const pingTyping=useCallback(()=>{
   const now=Date.now();
@@ -533,7 +546,7 @@ export default function CommunityV2(){
 
  const normalizeSearch=(value:string)=>value.trim().normalize("NFD").replace(/\p{M}/gu,"").toLowerCase();
  const matchesChat=(name:string,preview:string)=>normalizeSearch(name+" "+preview).includes(normalizeSearch(q));
- const visible=groups.filter(g=>showArchived===!!g.archived&&(showArchived||((filter!=="unread"||g.unread>0)&&(filter!=="favorites"||!!g.favorite)))&&matchesChat(g.name,g.subtitle));
+ const visible=groups.filter(g=>showArchived===!!g.archived&&(showArchived||((filter!=="unread"||g.unread>0)&&(filter!=="favorites"||!!g.favorite)))&&matchesChat(g.name,groupSubtitle(g)));
 
  useEffect(()=>{
   if(!selected||!me){setChatPrefs({wallpaper:"default",bubble:"#5C061F"});return}
@@ -594,12 +607,12 @@ export default function CommunityV2(){
    if(!live||inboxUid.current!==communityUserId||response.error||!response.data)return;
    const profile=await supabase.from("profiles").select("username").eq("id",peer).maybeSingle();
    if(!live||inboxUid.current!==communityUserId)return;
-   setSelected(null);setDirectPeer({id:peer,name:profile.data?.username||t.member});
+   setSelected(null);setDirectPeer({id:peer,name:profile.data?.username||""});
   };
   void reveal();
   window.addEventListener("pf-push-direct",reveal);
   return()=>{live=false;window.removeEventListener("pf-push-direct",reveal);};
- },[communityUserId,access,t.member]);
+ },[communityUserId,access]);
 
  type DirectPreference={favorite?:boolean;archived?:boolean};
  type DirectPrefs=Record<string,DirectPreference>;
@@ -1057,7 +1070,7 @@ export default function CommunityV2(){
  const receiptRows=(receipts:Array<ReadReceipt|DeliveryReceipt|PlayReceipt>,timeKey:"read_at"|"delivered_at"|"played_at")=>receipts.length===0?<div className="px-4 pb-4 text-sm text-muted-foreground">—</div>:receipts.map(receipt=>{const person=messageInfoMembers.find(member=>member.id===receipt.user_id);if(!person)return null;const timestamp=String((receipt as any)[timeKey]);return <div key={receipt.user_id} className="mx-4 flex items-center gap-3 border-t border-border py-3 first:border-t-0"><div className="grid h-10 w-10 shrink-0 place-items-center overflow-hidden rounded-full bg-muted font-bold text-primary ring-1 ring-border">{person.avatar?<img src={person.avatar} alt="" className="h-full w-full object-cover"/>:person.name[0]?.toUpperCase()}</div><div className="min-w-0 flex-1"><div className="truncate text-sm font-semibold text-foreground">{person.name}</div><div className="text-xs text-muted-foreground">{new Date(timestamp).toLocaleDateString()}</div></div><time className="shrink-0 text-sm tabular-nums text-muted-foreground">{new Date(timestamp).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})}</time></div>});
 
 
- const watchedPrayerGroups = groups.map(group => group.id).sort().join(",");
+ const watchedPrayerGroups = groups.map(group => group.id).filter(id=>id!==GENERAL_PRAYER_ROOM_ID).sort().join(",");
  const prayerObserverId = me?.id as string | undefined;
  useEffect(() => {
   if (access !== "approved" || !prayerObserverId || !watchedPrayerGroups) return;
@@ -1100,6 +1113,8 @@ export default function CommunityV2(){
 
  const generalPrayerWasLive = useRef<boolean | null>(null);
  const generalPrayerNotice = L("The general prayer room is live", "La sala general de oración está en vivo", "A sala geral de oração está ao vivo");
+ const generalPrayerNoticeRef=useRef(generalPrayerNotice);
+ generalPrayerNoticeRef.current=generalPrayerNotice;
  const generalPrayerLive = connectedRoomId === GENERAL_PRAYER_ROOM_ID || (liveRooms[GENERAL_PRAYER_ROOM_ID] ?? 0) > 0;
  useEffect(() => {
   if (activeRoomId === GENERAL_PRAYER_ROOM_ID || !me?.id || access !== "approved") return;
@@ -1123,7 +1138,7 @@ export default function CommunityV2(){
     const count = ids.length;
     if (!stopped) {
      if (count > 0 && generalPrayerWasLive.current === false && pushPreferred()) {
-      communityToast.info(generalPrayerNotice, { id: GENERAL_PRAYER_ROOM_ID });
+      communityToast.info(generalPrayerNoticeRef.current, { id: GENERAL_PRAYER_ROOM_ID });
      }
      generalPrayerWasLive.current = count > 0;
      setLivePrayerIds(current => current.join(",") === ids.join(",") ? current : ids);
@@ -1138,7 +1153,7 @@ export default function CommunityV2(){
    setLivePrayerIds([]);
    if (watch) voiceChannelClosed.current = Promise.all([voiceChannelClosed.current, supabase.removeChannel(watch)]);
   };
- }, [activeRoomId, me?.id, access, generalPrayerNotice, voiceChannelClosed]);
+ }, [activeRoomId, me?.id, access, voiceChannelClosed]);
  useEffect(() => {
   let cancelled = false;
   setLivePrayerProfiles([]);
@@ -1183,6 +1198,13 @@ export default function CommunityV2(){
   </div>
  );
 
+ if(sessionCheckFailed&&access==="loading")return <div className="fixed inset-0 grid place-items-center bg-background px-6 text-center">
+  <div role="alert" className="space-y-4">
+   <p>{L("Could not check your connection to Community.","No se pudo comprobar la conexión con Comunidad.","Não foi possível verificar a conexão com a Comunidade.")}</p>
+   <button type="button" className="mr-3 rounded-lg border px-4 py-2" onClick={goBack}>{t.back}</button>
+   <button type="button" className="rounded-lg border px-4 py-2" onClick={()=>{setSessionCheckFailed(false);setSessionCheckAttempt(n=>n+1)}}>{L("Try again","Reintentar","Tentar novamente")}</button>
+  </div>
+ </div>;
  if(access==="loading")return <div className="fixed inset-0 grid place-items-center bg-background text-muted-foreground" role="status">{t.loading}</div>;
  if(access!=="approved")return <AccessGate t={t} status={access} busy={requesting} onRequest={requestAccess} onBack={goBack} />;
  if(panel&&isStaff)return <CommunityAdminPanel t={t} meId={me.id} isOwner={isOwner} onClose={()=>setPanel(false)} onChanged={()=>me&&loadGroups(me.id)} />;
@@ -1308,7 +1330,7 @@ export default function CommunityV2(){
    })}
    <div ref={end} className="h-4" aria-hidden="true"/>
   </main>
-  {Object.keys(typing).length>0&&<div className="shrink-0 px-4 pb-1 text-[11px] text-[#E7BC7B]">{Object.keys(typing).length===1?`${Object.values(typing)[0].name} ${typingLabel}`:typingManyLabel}</div>}
+  {Object.keys(typing).length>0&&<div className="shrink-0 px-4 pb-1 text-[11px] text-[#E7BC7B]">{Object.keys(typing).length===1?`${Object.values(typing)[0].name||t.member} ${typingLabel}`:typingManyLabel}</div>}
   <div className="shrink-0 border-t border-border bg-background text-foreground px-2 pt-2 pb-[max(8px,env(safe-area-inset-bottom))]">
    {mentionOptions.length>0&&<div className="mb-2 rounded-2xl bg-card border border-border overflow-hidden">{mentionOptions.map(p=><button key={p.id} onClick={()=>pickMention(p)} className="w-full px-3 py-2.5 flex items-center gap-2 text-left border-b border-border last:border-0"><span className="w-7 h-7 rounded-full bg-secondary grid place-items-center text-[#E5BB70] text-xs font-black overflow-hidden">{p.avatar?<img src={p.avatar} alt="" className="w-full h-full object-cover"/>:p.name[0]?.toUpperCase()}</span><span className="text-sm truncate">{p.name}</span></button>)}</div>}
    {replyTo&&!rec&&<div className="mb-2 flex items-center gap-2 rounded-xl bg-secondary border-l-2 border-[#E5BB70] px-3 py-2 text-xs"><CornerUpLeft className="w-4 h-4 text-[#E5BB70] shrink-0"/><div className="flex-1 min-w-0"><b className="text-[#E5BB70]">{t.replying} {replyTo.mine?t.you:senders[replyTo.sender_id]?.name||""}</b><div className="truncate text-muted-foreground">{replyPreview(replyTo)}</div></div><button onClick={()=>setReplyTo(null)} aria-label={t.cancel}><X className="w-4 h-4"/></button></div>}
@@ -1382,7 +1404,7 @@ export default function CommunityV2(){
   {confirmDel&&<div className="fixed inset-0 z-50 bg-black/80 grid place-items-center px-8" onClick={()=>setConfirmDel(null)}><div onClick={e=>e.stopPropagation()} className="w-full max-w-sm rounded-3xl bg-zinc-950 border border-white/10 p-6"><b className="text-lg">{t.deleteMsg}</b><div className="mt-6 flex gap-3"><button onClick={()=>setConfirmDel(null)} className="flex-1 h-12 rounded-2xl bg-zinc-900">{t.cancel}</button><button onClick={()=>deleteMsg(confirmDel)} className="flex-1 h-12 rounded-2xl bg-red-500 text-black font-black">{t.delete}</button></div></div></div>}
  </div>;
 
- return <div className="fixed inset-0 bg-background text-foreground overflow-hidden" style={{paddingTop:"env(safe-area-inset-top)",paddingBottom:"env(safe-area-inset-bottom)"}}><div className="max-w-xl mx-auto h-full bg-background flex flex-col"><header className="shrink-0 px-4 pt-3 pb-3 border-b border-border"><div className="flex items-center justify-between gap-3"><div className="flex items-center gap-3 min-w-0"><button onClick={goBack} aria-label={t.back} className="w-10 h-10 rounded-full bg-secondary grid place-items-center shrink-0"><ArrowLeft className="w-5 h-5"/></button><span role="img" aria-label="Prayer & Fire" className="w-11 h-11 shrink-0 rounded-full border border-[#E5BB70]/60 bg-[#5C061F] grid place-items-center"><img src={brandLogo} alt="" className="h-full w-full rounded-full object-cover" /></span><div className="flex-1 min-w-0"><div className="text-[10px] tracking-[.2em] text-[#E5BB70] font-bold">PRAYER &amp; FIRE</div><h1 className="truncate text-lg font-bold leading-tight">{t.title}</h1>{me&&<div className="text-xs text-muted-foreground truncate">{me.name}</div>}</div></div><div className="flex items-center gap-1 shrink-0"><button type="button"
+ return <div className="fixed inset-0 bg-background text-foreground overflow-hidden" style={{paddingTop:"env(safe-area-inset-top)",paddingBottom:"env(safe-area-inset-bottom)"}}><div className="max-w-xl mx-auto h-full bg-background flex flex-col"><header className="shrink-0 px-4 pt-3 pb-3 border-b border-border"><div className="flex items-center justify-between gap-3"><div className="flex items-center gap-3 min-w-0"><button onClick={goBack} aria-label={t.back} className="w-10 h-10 rounded-full bg-secondary grid place-items-center shrink-0"><ArrowLeft className="w-5 h-5"/></button><span role="img" aria-label="Prayer & Fire" className="w-11 h-11 shrink-0 rounded-full border border-[#E5BB70]/60 bg-[#5C061F] grid place-items-center"><img src={brandLogo} alt="" className="h-full w-full rounded-full object-cover" /></span><div className="flex-1 min-w-0"><div className="text-[10px] tracking-[.2em] text-[#E5BB70] font-bold">PRAYER &amp; FIRE</div><h1 className="truncate text-lg font-bold leading-tight">{t.title}</h1>{me&&<div className="text-xs text-muted-foreground truncate">{me.name||t.member}</div>}</div></div><div className="flex items-center gap-1 shrink-0"><button type="button"
    aria-label={generalPrayerLive ? `${GENERAL_PRAYER_ROOM_NAME} · ${generalPrayerNotice}` : GENERAL_PRAYER_ROOM_NAME}
    onClick={() => { setGeneralInviteMode("none"); setGeneralInviteGroups([]); setGeneralCallPrompt(true); }}
    className={`grid size-9 shrink-0 place-items-center rounded-full bg-secondary ${generalPrayerLive ? "text-emerald-600 dark:text-emerald-400 motion-safe:animate-pulse" : "text-[#D5AD6C]"}`}>
@@ -1474,7 +1496,7 @@ export default function CommunityV2(){
    {contacts.map(contact=><button key={contact.id} type="button" onClick={()=>{setDirectPeer({id:contact.id,name:contact.username||t.member});setNewConversation(false);}} className="flex min-h-14 w-full items-center gap-3 border-b border-border text-left"><span className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-full bg-secondary">{contact.avatar_url?<img src={contact.avatar_url} alt="" className="size-full object-cover"/>:(contact.username||t.member).slice(0,1).toUpperCase()}</span><span className="truncate">{contact.username||t.member}</span></button>)}
   </div>
  </section>}
- {directPeer&&me?.id&&<DirectMessages key={directPeer.id} inline otherId={directPeer.id} name={directPeer.name} userId={me.id} language={lang} onClose={()=>{setDirectPeer(undefined);void refreshDirectThreads();}}/>}
+ {directPeer&&me?.id&&<DirectMessages key={directPeer.id} inline otherId={directPeer.id} name={directPeer.name||t.member} userId={me.id} language={lang} onClose={()=>{setDirectPeer(undefined);void refreshDirectThreads();}}/>}
  {safety && <SafetyRulesModal lang={lang} onClose={() => setSafety(false)} />}
 <Dialog open={discoverOpen} onOpenChange={setDiscoverOpen}>
   <DialogContent className="max-h-[80dvh] w-[calc(100%-2rem)] max-w-md overflow-y-auto rounded-2xl">
@@ -1498,7 +1520,7 @@ export default function CommunityV2(){
  </button><button type="button" aria-expanded={directMenuId===chat.thread.id} aria-label={L("Chat options","Opciones del chat","Opções da conversa")} onClick={()=>setDirectMenuId(v=>v===chat.thread.id?undefined:chat.thread.id)} className="grid size-11 shrink-0 place-items-center rounded-full hover:bg-accent"><MoreHorizontal className="size-5"/></button></div>
  {directMenuId===chat.thread.id&&<div className="flex flex-wrap gap-2 px-2 pb-3"><button type="button" className="min-h-11 rounded-xl border border-border px-3 text-sm" onClick={()=>saveDirectPref(chat.thread.id,{favorite:!chat.pinned})}>{chat.pinned?L("Remove favorite","Quitar de favoritos","Remover dos favoritos"):L("Add to favorites","Agregar a favoritos","Adicionar aos favoritos")}</button><button type="button" className="min-h-11 rounded-xl border border-border px-3 text-sm" onClick={()=>saveDirectPref(chat.thread.id,{archived:!showArchived})}>{showArchived?unarchiveLabel:L("Archive","Archivar","Arquivar")}</button></div>}
  </div>:((g)=><div key={g.id} className="flex items-center gap-1 border-b border-border">
- <button type="button" onClick={()=>setSelected(g)} className="min-w-0 flex-1 min-h-[76px] text-left flex items-center gap-3 px-2 py-3 active:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D5AD6C] rounded-lg">{g.avatar?<img src={g.avatar} alt="" className="w-14 h-14 shrink-0 rounded-full object-cover border border-[#D5AD6C]/20"/>:<span className="w-14 h-14 shrink-0 rounded-full border border-[#E5BB70]/45 bg-[#5C061F] grid place-items-center"><img src={brandLogo} alt="" className="h-full w-full rounded-full object-cover" /></span>}<div className="min-w-0 flex-1"><div className="flex justify-between items-baseline gap-2"><div className="font-bold text-[16px] truncate flex items-center gap-1">{g.favorite&&<Star className="w-3.5 h-3.5 fill-current text-[#E5BB70] shrink-0"/>}<span className="truncate">{g.name}</span></div><span className={`shrink-0 text-[11px] tabular-nums ${g.unread>0?"text-[#D5AD6C] font-semibold":"text-muted-foreground"}`}>{g.lastTime}</span></div><div className="flex justify-between items-center gap-2"><div className={`min-w-0 flex-1 text-[13px] truncate mt-1 ${g.unread>0?"text-foreground font-medium":"text-muted-foreground"}`}>{g.subtitle}</div><div className="flex items-center gap-1 shrink-0">{g.muted&&<BellOff className="w-3.5 h-3.5 text-muted-foreground"/>}{g.unread>0&&<span className="min-w-5 h-5 px-1.5 rounded-full bg-[#5C061F] border border-[#D5AD6C]/40 text-[#FFE3AE] text-[11px] font-bold grid place-items-center shrink-0">{g.unread}</span>}</div></div>
+ <button type="button" onClick={()=>setSelected(g)} className="min-w-0 flex-1 min-h-[76px] text-left flex items-center gap-3 px-2 py-3 active:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D5AD6C] rounded-lg">{g.avatar?<img src={g.avatar} alt="" className="w-14 h-14 shrink-0 rounded-full object-cover border border-[#D5AD6C]/20"/>:<span className="w-14 h-14 shrink-0 rounded-full border border-[#E5BB70]/45 bg-[#5C061F] grid place-items-center"><img src={brandLogo} alt="" className="h-full w-full rounded-full object-cover" /></span>}<div className="min-w-0 flex-1"><div className="flex justify-between items-baseline gap-2"><div className="font-bold text-[16px] truncate flex items-center gap-1">{g.favorite&&<Star className="w-3.5 h-3.5 fill-current text-[#E5BB70] shrink-0"/>}<span className="truncate">{g.name}</span></div><span className={`shrink-0 text-[11px] tabular-nums ${g.unread>0?"text-[#D5AD6C] font-semibold":"text-muted-foreground"}`}>{g.lastTime}</span></div><div className="flex justify-between items-center gap-2"><div className={`min-w-0 flex-1 text-[13px] truncate mt-1 ${g.unread>0?"text-foreground font-medium":"text-muted-foreground"}`}>{groupSubtitle(g)}</div><div className="flex items-center gap-1 shrink-0">{g.muted&&<BellOff className="w-3.5 h-3.5 text-muted-foreground"/>}{g.unread>0&&<span className="min-w-5 h-5 px-1.5 rounded-full bg-[#5C061F] border border-[#D5AD6C]/40 text-[#FFE3AE] text-[11px] font-bold grid place-items-center shrink-0">{g.unread}</span>}</div></div>
   {groupPrayerActivity[g.id]?.count > 0 && <span className="mt-1 block truncate text-xs font-medium text-emerald-700 dark:text-emerald-400">
    {groupPrayerActivity[g.id].name
     ? L(`👋 ${groupPrayerActivity[g.id].name} wants to talk…`, `👋 ${groupPrayerActivity[g.id].name} quiere hablar…`, `👋 ${groupPrayerActivity[g.id].name} quer falar…`)

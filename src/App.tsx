@@ -7,6 +7,7 @@ import Index from "./pages/IndexWithCommunity";
 import ResetPassword from "./pages/ResetPassword";
 import Community from "./pages/CommunityV2";
 
+import { AppLanguageProvider } from "@/lib/app-language";
 import PrayerCallProvider from "./components/community/PrayerCallProvider";
 
 const queryClient = new QueryClient();
@@ -17,12 +18,12 @@ const App = () => (
       <Toaster />
       <Sonner />
       <BrowserRouter>
-        <PrayerCallProvider><Routes>
+        <AppLanguageProvider><PrayerCallProvider><Routes>
           <Route path="/" element={<Index />} />
           <Route path="/community" element={<Community />} />
           <Route path="/reset-password" element={<ResetPassword />} />
           <Route path="*" element={<Index />} />
-        </Routes></PrayerCallProvider>
+        </Routes></PrayerCallProvider></AppLanguageProvider>
       </BrowserRouter>
     </TooltipProvider>
   </QueryClientProvider>

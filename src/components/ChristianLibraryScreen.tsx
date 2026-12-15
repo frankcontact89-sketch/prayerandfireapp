@@ -39,24 +39,22 @@ export function ChristianLibraryScreen({ onBack, language, onOpenArticle, onNavi
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
-    setLoadError(false);
     (async () => {
       try {
-        const [{ data, error: articlesError }, { count: wc, error: wordsError }, { count: sc, error: solasError }] = await Promise.all([
+        const [articles, words, solas] = await Promise.allSettled([
           supabase.from("library_articles").select("*")
             .eq("is_published", true).order("category").order("order_index"),
           supabase.from("greek_words").select("*", { count: "exact", head: true }),
           supabase.from("solas").select("*", { count: "exact", head: true }),
         ]);
-        if (articlesError || wordsError || solasError) throw articlesError || wordsError || solasError;
         if (!active) return;
-        setRows(data || []);
-        setWordsCount(wc || 0);
-        setSolasCount(sc || 0);
-      } catch (error) {
-        console.error("Library content could not be loaded", error);
-        if (active) setLoadError(true);
+        // Optional sections must not hide the catalog or the Academy entry.
+        if (articles.status === "fulfilled" && !articles.value.error) setRows(articles.value.data || []);
+        if (words.status === "fulfilled" && !words.value.error) setWordsCount(words.value.count || 0);
+        if (solas.status === "fulfilled" && !solas.value.error) setSolasCount(solas.value.count || 0);
+        setLoadError([articles, words, solas].some(
+          (result) => result.status === "rejected" || !!result.value.error,
+        ));
       } finally {
         if (active) setLoading(false);
       }
@@ -66,27 +64,10 @@ export function ChristianLibraryScreen({ onBack, language, onOpenArticle, onNavi
 
   const title = L(language, "Library & Academy", "Biblioteca y Academia", "Biblioteca e Academia");
 
-  if (loading) {
+  if (loading && retryCount === 0) {
     return (
       <SimpleScreen title={title} icon={<LibraryIcon className="w-6 h-6" />} onBack={onBack}>
         <div className="text-zinc-400 text-center py-10">…</div>
-      </SimpleScreen>
-    );
-  }
-
-  if (loadError) {
-    return (
-      <SimpleScreen title={title} icon={<LibraryIcon className="w-6 h-6" />} onBack={onBack}>
-        <div role="alert" className="rounded-xl border border-[#E5BB70]/30 bg-[#220D19]/70 p-5 text-center space-y-3">
-          <p className="text-slate-200">{L(language,
-            "The library could not be loaded. Check your connection and try again.",
-            "No se pudo cargar la biblioteca. Revisa tu conexión e inténtalo de nuevo.",
-            "Não foi possível carregar a biblioteca. Verifique sua conexão e tente novamente.")}</p>
-          <button type="button" onClick={() => setRetryCount(n => n + 1)}
-            className="rounded-lg border border-[#E5BB70]/60 px-4 py-2 text-[#E5BB70] hover:bg-[#5C061F]/60">
-            {L(language, "Try again", "Intentar de nuevo", "Tentar novamente")}
-          </button>
-        </div>
       </SimpleScreen>
     );
   }
@@ -125,6 +106,15 @@ export function ChristianLibraryScreen({ onBack, language, onOpenArticle, onNavi
             </div>
           </div>
         </section>
+        {loadError && (
+          <div role="alert" className="rounded-xl border border-[#E5BB70]/30 p-4 text-center">
+            <p>{L(language, "Some library content could not be loaded.", "No se pudo cargar parte del contenido de la biblioteca.", "Não foi possível carregar parte do conteúdo da biblioteca.")}</p>
+            <button type="button" disabled={loading} onClick={() => { setLoading(true); setRetryCount(n => n + 1); }}
+              className="mt-2 min-h-11 rounded-lg border border-[#E5BB70]/60 px-4 text-[#E5BB70]">
+              {L(language, "Try again", "Intentar de nuevo", "Tentar novamente")}
+            </button>
+          </div>
+        )}
         {(solasCount > 0 || wordsCount > 0) && (
           <section className="space-y-2">
             {solasCount > 0 && (

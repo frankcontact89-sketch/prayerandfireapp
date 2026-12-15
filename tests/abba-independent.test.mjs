@@ -123,7 +123,7 @@ test("Academy app opens and navigates linked enrollment, resolves media and relo
         export const unmount = () => root.unmount();
       ` },
       bundle: true, platform: "node", outfile, format: "cjs",
-      define: { "import.meta.env.VITE_SUPABASE_URL": JSON.stringify(appUrl) },
+      define: { "import.meta.env.VITE_SUPABASE_URL": JSON.stringify(appUrl), "import.meta.env.VITE_PF_ISOLATED_STAGE": JSON.stringify("0") },
       plugins: [{ name: "mock-supabase-session", setup(plugin) {
         plugin.onResolve({ filter: /^@\/integrations\/supabase\/client$/ }, () => ({ path: "fixture", namespace: "test-auth" }));
         plugin.onLoad({ filter: /.*/, namespace: "test-auth" }, () => ({ contents: `

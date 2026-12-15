@@ -34,7 +34,7 @@ import { getLastReadAtMs, setLastReadAtNow } from "@/lib/notifications-last-seen
 
 import realisticFlame from "@/assets/realistic-flame.png";
 
-const SUPPORTED_LANGUAGE_CODES = ["en", "es", "pt"];
+import { useAppLanguage } from "@/lib/app-language";
 
 const dailyContent = [
   {
@@ -208,7 +208,7 @@ function getFreshVerseIndex() {
 function HomeScreen({ t, language }: { t: (k: any) => string; language: string }) {
   const brandLogo = useBrandLogo();
   const [verseIndex] = useState(() => getFreshVerseIndex());
-  const safeLang = SUPPORTED_LANGUAGE_CODES.includes(language) ? language : "en";
+  const safeLang = language === "es" || language === "pt" ? language : "en";
   const fallback = (dailyContent[verseIndex] as any)[safeLang] || dailyContent[verseIndex].en;
   // Verse of the day is managed in the admin panel (verses table); the bundled
   // list is only a fallback when the table is empty or unreachable (offline).
@@ -401,19 +401,7 @@ export default function Index() {
   }, [page]);
   const [showLanguages, setShowLanguages] = useState(false);
 
-  const [language, setLanguageState] = useState<string>(() => {
-    try {
-      const saved = localStorage.getItem("pf_lang");
-      if (saved && SUPPORTED_LANGUAGE_CODES.includes(saved)) return saved;
-    } catch {}
-    return "en";
-  });
-
-  const setLanguage = useCallback((lang: string) => {
-    const safeLang = SUPPORTED_LANGUAGE_CODES.includes(lang) ? lang : "en";
-    setLanguageState(safeLang);
-    localStorage.setItem("pf_lang", safeLang);
-  }, []);
+  const { language, setLanguage } = useAppLanguage();
 
   const [isDarkMode, setIsDarkMode] = useState(() => {
     const saved = localStorage.getItem("pf_dark_mode");
@@ -577,19 +565,19 @@ export default function Index() {
     setPage("notifications");
   };
 
-  if (showLanguages) {
-    return (
+  const languagePicker = showLanguages && (
+    <div className="fixed inset-0 z-[180] overflow-auto bg-black" role="dialog" aria-modal="true" aria-label={t("select_language")}>
       <LanguagesScreen
         t={t}
         currentLanguage={language}
-        onLanguageChange={(code: string) => {
+        onLanguageChange={(code) => {
           setLanguage(code);
           setShowLanguages(false);
         }}
         onBack={() => setShowLanguages(false)}
       />
-    );
-  }
+    </div>
+  );
 
   if (loading) {
     return (
@@ -601,6 +589,8 @@ export default function Index() {
 
   if (!user) {
     return (
+      <>
+      <div style={showLanguages ? { display: "none" } : undefined}>
       <SignInScreen
         setUser={(newUser: any) => {
           setUser(newUser);
@@ -611,12 +601,16 @@ export default function Index() {
         currentLanguage={language}
         authRestoreFailed={authRestoreFailed}
       />
+      </div>
+      {languagePicker}
+      </>
     );
   }
 
   return (
     <BibleRefProvider openRef={openBibleRef}>
     <div
+      style={showLanguages ? { display: "none" } : undefined}
       className="fixed inset-0 flex h-[100dvh] w-full flex-col overflow-hidden bg-black font-sans"
     >
       <div
@@ -833,6 +827,7 @@ export default function Index() {
       </div>
       )}
     </div>
+    {languagePicker}
     </BibleRefProvider>
   );
 }
