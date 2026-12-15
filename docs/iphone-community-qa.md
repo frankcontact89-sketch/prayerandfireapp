@@ -56,3 +56,22 @@
 2. Open Profile → Language. Save English → Spanish → Portuguese → English. After each save, confirm the profile remains open, the same Community group can be opened with its existing permissions, the Library catalog loads, and the minimized room can be restored without rejoining. Do not change the Bible translation in this test.
 3. With the isolated gateway unavailable, Community should report that it could not check the connection and offer a retry, not suggest requesting access. A failure in an optional Library section must not hide the Academy entry or the available articles.
 4. The browser regression uses synthetic HTTP and WebSocket responses and checks joins/leaves. It does not verify native iPhone audio or physical device results. To run it, build with `VITE_SUPABASE_URL=https://fixture.invalid VITE_SUPABASE_PUBLISHABLE_KEY=local-fixture VITE_PF_ISOLATED_STAGE=1 npm run build`, serve the build locally with Vite preview, then run `node --test tests/ios-language-navigation-browser.mjs` with `playwright-core` installed (or `PLAYWRIGHT_MODULE` pointing to its entry) and a Chromium executable (`CHROMIUM_PATH`). Override the local preview address with `PF_TEST_URL` if needed.
+
+### Cold notification taps (isolated source verification)
+
+The app shell attaches the native listener before Community mounts. A native
+tap is handled only for the currently signed-in, opted-in recipient with a
+known installation, and each native notification ID is opened at most once
+per launch. The target stays in memory, not in the URL. Community still checks
+fresh group membership or the account's authorized direct-message history.
+Opening from a native tap does not request permission or refresh registration.
+
+The additively scoped sender must be rolled out **before** any production
+client that consumes these taps; legacy payloads without a recipient cannot
+safely open or acknowledge a conversation in the updated client. Older clients
+can ignore the new field. This is a release dependency, not a deployment
+authorization. No change is needed to the isolated TestFlight profile; APNs
+stays disabled there. Live validation, if separately authorized, must verify
+taps in background/terminated states on physical hardware with the scoped
+sender and correctly provisioned app. Use only the synthetic APNs sender
+and browser fixture for local verification.

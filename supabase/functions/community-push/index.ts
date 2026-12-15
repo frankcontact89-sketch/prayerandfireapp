@@ -256,6 +256,9 @@ Deno.serve(async (req) => {
   let dispatched = 0;
   const failures: string[] = [];
   for (const row of list) {
+    // Bind the tap to the owner of this installation, never to the request actor.
+    if (!row.user_id) continue;
+    const deviceData = { ...deepLink, recipient_id: row.user_id };
     const notificationBody = prayerCall
       ? row.locale === "es" ? "Hay una sala de oración en vivo"
         : row.locale === "pt" ? "Há uma sala de oração ao vivo" : bodyText
@@ -267,8 +270,8 @@ Deno.serve(async (req) => {
       if (isApple && !apnsConfigured) continue;
       if (!isApple && !FCM_SERVER_KEY) continue;
       const res = isApple
-        ? await sendApns(row.token, title, notificationBody, deepLink)
-        : await sendFcm(row.token, title, notificationBody, deepLink);
+        ? await sendApns(row.token, title, notificationBody, deviceData)
+        : await sendFcm(row.token, title, notificationBody, deviceData);
       if (res.ok) dispatched++;
       else {
         failures.push(`${res.status}`);

@@ -5,6 +5,7 @@ import { createConversationMemory } from "@/components/community/conversationMem
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import React,{useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState}from"react";
+import { useLocation } from "react-router-dom";
 import{ArrowLeft,Ban,Bell,BellOff,Camera,Check,CheckCheck,Clock,Copy,FileText,Flag,Flame,ChevronRight,CornerUpLeft,Info,Link2,LogOut,Mic,MoreHorizontal,Paperclip,Phone,Pin,PinOff,Plus,Search,Send,Settings,ShieldCheck,Star,Trash2,UserPlus,Users,X}from"lucide-react";
 import{supabase}from"@/integrations/supabase/client";
 import { useBrandLogo } from "@/hooks/useBrandLogo";
@@ -29,7 +30,7 @@ import{dict}from"@/components/community/i18n";
 import{isBlockedContent}from"@/lib/content-filter";
 import SafetyRulesModal from"@/components/community/SafetyRulesModal";
 import PushToggle from"@/components/community/PushToggle";
-import{ackDelivered,pushPreferred,resumePush,takePushOpen}from"@/lib/push";
+import{ackDelivered,pushPreferred,resumePush,takeDirectPushOpen,takePushOpen}from"@/lib/push";
 
 
 
@@ -56,6 +57,7 @@ const EMOJIS=["👍","❤️","😂","😮","😢","🙏","🔥"];
 type Rx={user_id:string;emoji:string};
 
 export default function CommunityV2(){
+ const openedFromNativePush=useLocation().state?.fromNativePush===true;
  const brandLogo = useBrandLogo();
  const {language:lang}=useAppLanguage();
  const t=dict[lang];
@@ -162,7 +164,8 @@ export default function CommunityV2(){
  const[chatPrefs,setChatPrefs]=useState<ChatPrefs>({wallpaper:"default",bubble:"#5C061F"});
  const [incomingGroupInvite,setIncomingGroupInvite]=useState<string|null>(null);
  const [acceptingGroupInvite,setAcceptingGroupInvite]=useState(false);
- const [pendingDeepLink, setPendingDeepLink] = useState<{groupId:string;messageId?:string;call?:boolean}|null>(null);
+ const [freshMembership, setFreshMembership]=useState<{uid:string;ids:string[]}|null>(null);
+ const [pendingDeepLink, setPendingDeepLink] = useState<{groupId:string;messageId?:string;call?:boolean;owner?:string}|null>(null);
 
  const inboxUid=useRef<string|null>(null);
  const groupFetchSeq=useRef(0),directFetchSeq=useRef(0);
@@ -248,8 +251,9 @@ export default function CommunityV2(){
   setListError(false);
   const{data:m,error:me1}=await db.from("community_group_members").select("group_id,role,muted,archived,favorite,muted_until").eq("user_id",uid);
   if(!current())return;
-  if(me1){setListError(true);setListLoading(false);return}
+  if(me1){setFreshMembership(null);setListError(true);setListLoading(false);return}
   const ids=(m||[]).map((x:any)=>x.group_id);
+  setFreshMembership({uid,ids});
   setSelected(open=>open&&!ids.includes(open.id)?null:open);
   if(!ids.length){setGroups([]);setListLoading(false);return}
   const{data:g,error:ge}=await db.from("community_groups").select("id,name,description,avatar_url,updated_at,created_by").in("id",ids).order("updated_at",{ascending:false});
@@ -467,6 +471,7 @@ export default function CommunityV2(){
    authEpoch+=1;inboxUid.current=null;inboxCache=null;groupMemory.current.clear();
    groupFetchSeq.current+=1;directFetchSeq.current+=1;messageLoadSeq.current+=1;
    setMe(null);setGroups([]);setDirectThreads([]);setSelected(null);setDirectPeer(undefined);setMsgs([]);
+   setFreshMembership(null);setPendingDeepLink(null);
    setBlocks([]);setStaffRole(null);setCanCreate(false);setNewConversation(false);setContactQuery("");
    inviteOperation.current=null;setInviteBusy(false);setIssuedInvite(null);setInviteQr(null);setRevokeInviteFor(null);
    setAccess(uid?"loading":"none");
@@ -632,8 +637,7 @@ export default function CommunityV2(){
   if(!communityUserId||access!=="approved")return;
   let live=true;
   const reveal=async()=>{
-   let peer:string|null=null;
-   try{peer=sessionStorage.getItem("pf_push_direct");sessionStorage.removeItem("pf_push_direct");}catch{return;}
+   const peer=takeDirectPushOpen(communityUserId);
    if(!peer||peer===communityUserId||!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(peer))return;
    // RLS prevents a deep link from exposing another account's messages.
    const response=await supabase.from("community_direct_messages").select("id").eq("sender_id",peer)
@@ -1051,31 +1055,39 @@ export default function CommunityV2(){
 
  // ---- push notifications: only resume users who already opted in ----
  useEffect(()=>{if(access!=="approved"||!me)return;
-  if(pushPreferred())void resumePush();
- },[access,me?.id]);
+  if(!openedFromNativePush&&pushPreferred())void resumePush();
+ },[access,me?.id,openedFromNativePush]);
 
  // ---- notification tap deep link ----
  useEffect(()=>{
-  const apply=(d:{groupId:string;messageId?:string;call?:boolean}|null)=>{if(d?.groupId)setPendingDeepLink(d)};
-  apply(takePushOpen());
   const params=new URLSearchParams(window.location.search);
   const g=params.get("group");
-  if(g){apply({groupId:g,messageId:params.get("message")||undefined,call:params.get("call")==="1"});params.delete("group");params.delete("message");params.delete("call");window.history.replaceState({},"",`${window.location.pathname}${params.toString()?`?${params}`:""}`)}
-  const onOpen=(event: Event)=>{
-   const stored = takePushOpen();
-   apply(stored ?? (event as CustomEvent).detail);
-  };
-  window.addEventListener("pf-push-open",onOpen as EventListener);
-  return()=>window.removeEventListener("pf-push-open",onOpen as EventListener);
+  if(g){setPendingDeepLink({groupId:g,messageId:params.get("message")||undefined,call:params.get("call")==="1"});params.delete("group");params.delete("message");params.delete("call");window.history.replaceState({},"",`${window.location.pathname}${params.toString()?`?${params}`:""}`)}
  },[]);
+
+ useEffect(()=>{
+  if(access!=="approved"||!communityUserId)return;
+  const onOpen=()=>{
+   const stored=takePushOpen(communityUserId);
+   if(stored)setPendingDeepLink({...stored,owner:communityUserId});
+  };
+  onOpen();
+  window.addEventListener("pf-push-open",onOpen);
+  return()=>window.removeEventListener("pf-push-open",onOpen);
+ },[access,communityUserId]);
 
  useEffect(()=>{
   const d=pendingDeepLink;
   if(!d||access!=="approved"||!me?.id)return;
+  if(d.owner&&d.owner!==me.id){setPendingDeepLink(null);return;}
   if (d.call && d.groupId === GENERAL_PRAYER_ROOM_ID) {
    setPendingDeepLink(null);
    openCall({groupId:GENERAL_PRAYER_ROOM_ID,name:GENERAL_PRAYER_ROOM_NAME,userId:me.id,userName:me.name||t.member,userAvatar:me.avatar,language:lang,notifyOnStart:false});
    return;
+  }
+  if(d.owner){
+   if(freshMembership?.uid!==d.owner)return;
+   if(!freshMembership.ids.includes(d.groupId)){setPendingDeepLink(null);return;}
   }
   const target=groups.find(x=>x.id===d.groupId);
   if(!target)return;
@@ -1084,7 +1096,7 @@ export default function CommunityV2(){
   setSelected(target);
   if(d.call)openCall({groupId:target.id,name:target.name,userId:me.id,userName:me.name||t.member,userAvatar:me.avatar,language:lang,notifyOnStart:false});
   if(d.messageId)window.setTimeout(()=>jumpToMsg(d.messageId!),900);
- },[pendingDeepLink,groups,access,me,lang,t.member,openCall]);
+ },[pendingDeepLink,groups,freshMembership,access,me,lang,t.member,openCall]);
 
  // ---- pinned messages ----
 

@@ -60,6 +60,7 @@ test("push checks group ownership as the authenticated caller and signs a produc
       assert.ok(await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, pair.publicKey,
         Buffer.from(signature, "base64url"), new TextEncoder().encode(`${header}.${claims}`)));
       assert.equal(JSON.parse(options.body).group_id, "fixture-group");
+      assert.equal(JSON.parse(options.body).recipient_id, "recipient");
       return new Response(null, { status: 200 });
     },
   });
@@ -67,7 +68,7 @@ test("push checks group ownership as the authenticated caller and signs a produc
   const invoke = token => handler(new Request("https://fixture.supabase.co/functions/v1/community-push", {
     method: "POST",
     headers: { Authorization: `Bearer ${token}` },
-    body: JSON.stringify({ kind: "invite", group_id: "fixture-group", user_ids: ["recipient"] }),
+    body: JSON.stringify({ kind: "invite", group_id: "fixture-group", user_ids: ["recipient"], recipient_id: "not-the-device-owner" }),
   }));
   assert.equal((await invoke("bad-session")).status, 401);
   assert.equal((await invoke("fixture-session")).status, 403);

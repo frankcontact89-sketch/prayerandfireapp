@@ -10,7 +10,7 @@ const js = stripTypeScriptTypes(source
   .replace(/^export /gm, "")
   .replaceAll("import.meta.env.VITE_PF_ISOLATED_STAGE", "isolatedStage")
   .replace(/const core = .*;/, "const core = async () => fakeCapacitor;")
-  .replace(/const plugin = .*;/, "const plugin = async () => fakePush;"))
+  .replace(/const plugin = .*;/, "const plugin = async () => ({ native: fakePush });"))
   + "\n({enablePush, disablePush, getPushUiState, releaseThisDeviceBeforeSignOut})";
 
 function mount({store = new Map(), upsertCodes = [], register = null, permission = "granted", isolatedStage = "0"} = {}) {

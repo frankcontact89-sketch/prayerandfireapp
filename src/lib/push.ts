@@ -13,6 +13,8 @@ export type PushStatus = "unsupported" | "granted" | "denied" | "error";
 export type PushPermission = "granted" | "denied" | "prompt" | "unsupported" | "error";
 
 let listenersReady = false;
+let attachingListeners: Promise<void> | null = null;
+let openCommunity: (() => void) | null = null;
 const installTokenKey = (uid: string) => `pf_push_install_token:${uid}`;
 let pendingOperation: Promise<void> | null = null;
 
@@ -45,7 +47,8 @@ const settleError = (message: string) => {
 };
 
 const core = async () => (await import("@capacitor/core")).Capacitor;
-const plugin = async () => (await import("@capacitor/push-notifications")).PushNotifications;
+// Capacitor proxies expose a generic .then trap; do not return one as a promise value.
+const plugin = async () => ({ native: (await import("@capacitor/push-notifications")).PushNotifications });
 
 export async function pushSupported(): Promise<boolean> {
   if (import.meta.env.VITE_PF_ISOLATED_STAGE === "1") return false;
@@ -60,7 +63,7 @@ export async function pushSupported(): Promise<boolean> {
 export async function getPushPermission(): Promise<PushPermission> {
   if (!(await pushSupported())) return "unsupported";
   try {
-    const perm = await (await plugin()).checkPermissions();
+    const perm = await (await plugin()).native.checkPermissions();
     if (perm.receive === "granted") return "granted";
     if (perm.receive === "denied") return "denied";
     return "prompt";
@@ -149,33 +152,57 @@ export async function ackDelivered(messageIds: string[]) {
   }
 }
 
-function openFromNotification(data: any) {
-  const directPeer = data?.direct_peer_id;
-  if (data?.kind === "direct_message" && typeof directPeer === "string" &&
-      /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(directPeer)) {
-    try { sessionStorage.setItem("pf_push_direct", directPeer); } catch { /* ignore */ }
-    window.dispatchEvent(new Event("pf-push-direct"));
-    if (!window.location.pathname.startsWith("/community")) window.location.assign("/community");
-    return;
+const validId = (x: unknown): x is string => typeof x === "string" &&
+  /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(x);
+
+type GroupPushOpen = { groupId: string; messageId?: string; call?: boolean };
+type PushOpen = GroupPushOpen | { directPeer: string };
+let pendingOpen: { owner: string; target: PushOpen } | null = null;
+const seenTaps = new Set<string>();
+const seenDelivery = new Set<string>();
+
+function rememberOnce(set: Set<string>, key: string) {
+  if (set.has(key)) return false;
+  if (set.size >= 128) {
+    const first = set.values().next().value;
+    if (first) set.delete(first);
   }
-  const groupId = data?.group_id || data?.groupId;
-  const messageId = data?.message_id || data?.messageId;
-  if (!groupId) return;
-  const call = data?.kind === "call";
-  const detail = { groupId, messageId, ...(call ? { call } : {}) };
-  try {
-    sessionStorage.setItem("pf_push_open", JSON.stringify(detail));
-  } catch { /* ignore */ }
-  window.dispatchEvent(new CustomEvent("pf-push-open", { detail }));
-  if (!window.location.pathname.startsWith("/community")) {
-    const q = new URLSearchParams({ group: groupId, ...(messageId ? { message: messageId } : {}), ...(call ? { call: "1" } : {}) });
-    window.location.assign(`/community?${q.toString()}`);
-  }
+  set.add(key);
+  return true;
 }
 
-async function attachListeners() {
-  if (listenersReady) return;
-  const PushNotifications = await plugin();
+async function handleNativeNotification(notification: { id?: unknown; data?: unknown }, tap: boolean) {
+  const { id, data } = notification;
+  if (typeof id !== "string" || !id || id.length > 256 || !data || typeof data !== "object") return;
+  const payload = data as Record<string, unknown>;
+  const owner = payload.recipient_id;
+  // Legacy payloads have no recipient proof, so may not open or acknowledge a conversation.
+  if (!validId(owner) || !pushPreferred() || !localStorage.getItem(installTokenKey(owner))) return;
+  const { data: { session } } = await supabase.auth.getSession();
+  if (session?.user.id !== owner || !pushPreferred() || !localStorage.getItem(installTokenKey(owner))) return;
+
+  const rawGroup = payload.group_id ?? payload.groupId;
+  const rawMessage = payload.message_id ?? payload.messageId;
+  const messageId = validId(rawMessage) ? rawMessage : undefined;
+  const peer = payload.direct_peer_id;
+  const call = payload.kind === "call";
+  let target: PushOpen;
+  if (payload.kind === "direct_message") {
+    if (!validId(peer) || peer === owner) return;
+    target = { directPeer: peer };
+  } else {
+    if (!validId(rawGroup) && !(call && rawGroup === "community-general")) return;
+    target = { groupId: rawGroup, messageId, ...(call ? { call } : {}) };
+  }
+  if (messageId && rememberOnce(seenDelivery, owner + ":" + messageId)) void ackDelivered([messageId]);
+  if (!tap || !openCommunity || !rememberOnce(seenTaps, owner + ":" + id)) return;
+  pendingOpen = { owner, target };
+  openCommunity();
+  window.dispatchEvent(new Event("directPeer" in target ? "pf-push-direct" : "pf-push-open"));
+}
+
+async function installListeners() {
+  const { native: PushNotifications } = await plugin();
   const attached: Array<{ remove(): Promise<void> }> = [];
   try {
     attached.push(await PushNotifications.addListener("registration", t => {
@@ -185,20 +212,29 @@ async function attachListeners() {
       settleError("registration_failed");
     }));
     attached.push(await PushNotifications.addListener("pushNotificationReceived", n => {
-      const id = n?.data?.message_id || n?.data?.messageId;
-      if (id) void ackDelivered([id]);
+      if (n) void handleNativeNotification(n, false).catch(() => {});
     }));
     attached.push(await PushNotifications.addListener("pushNotificationActionPerformed", a => {
-      const data = a?.notification?.data || {};
-      const id = data.message_id || data.messageId;
-      if (id) void ackDelivered([id]);
-      openFromNotification(data);
+      if (a?.actionId === "tap" && a.notification) void handleNativeNotification(a.notification, true).catch(() => {});
     }));
     listenersReady = true;
   } catch (error) {
     await Promise.allSettled(attached.map(h => h.remove()));
     throw error;
   }
+}
+
+async function attachListeners() {
+  if (listenersReady) return;
+  if (!attachingListeners) attachingListeners = installListeners().finally(() => { attachingListeners = null; });
+  await attachingListeners;
+}
+
+/** Installs the cold-open listener only; opt-in and registration do not run here. */
+export async function listenForPushAtStartup(navigate: () => void) {
+  if (!(await pushSupported())) return;
+  openCommunity = navigate;
+  try { await attachListeners(); } catch { /* The next native registration may retry. */ }
 }
 
 async function registerThisDevice(timeoutMs: number) {
@@ -217,7 +253,7 @@ async function registerThisDevice(timeoutMs: number) {
     const uid = await authenticatedUserId();
     await attachListeners();
     if (signal.aborted) throw new Error("registration_timeout");
-    const native = await plugin();
+    const { native } = await plugin();
     if (signal.aborted) throw new Error("registration_timeout");
     const registered = new Promise<string>((resolve, reject) => {
       const waiter: RegistrationWaiter = { resolve, reject, timer: setTimeout(() => {
@@ -242,7 +278,7 @@ async function registerThisDevice(timeoutMs: number) {
 export async function enablePush(timeoutMs = 10000): Promise<PushStatus> {
   if (!(await pushSupported())) return "unsupported";
   try {
-    const native = await plugin();
+    const { native } = await plugin();
     let perm = await native.checkPermissions();
     if (perm.receive !== "granted" && perm.receive !== "denied") perm = await native.requestPermissions();
     if (perm.receive !== "granted") return "denied";
@@ -276,6 +312,7 @@ export async function disablePush() {
 /** Release just this iPhone's registration before the normal sign-out.
  * Never block sign-out indefinitely or attempt to change another device. */
 export async function releaseThisDeviceBeforeSignOut() {
+  pendingOpen = null;
   if (!(await pushSupported())) return;
   if (pendingOperation) await pendingOperation.catch(() => {});
   const { data: { session } } = await supabase.auth.getSession();
@@ -301,14 +338,25 @@ export async function resumePush() {
   } catch { /* Preserve explicit opt-in during transient outages. */ }
 }
 
-/** Reads a pending deep-link stored by a notification tap. */
-export function takePushOpen(): { groupId: string; messageId?: string; call?: boolean } | null {
-  try {
-    const raw = sessionStorage.getItem("pf_push_open");
-    if (!raw) return null;
-    sessionStorage.removeItem("pf_push_open");
-    return JSON.parse(raw);
-  } catch {
+/** A native intent is consumed in memory by its approved account only. */
+function takeOpen(owner: string, direct: boolean): PushOpen | null {
+  const pending = pendingOpen;
+  if (!pending) return null;
+  if (pending.owner !== owner) {
+    pendingOpen = null;
     return null;
   }
+  if (("directPeer" in pending.target) !== direct) return null;
+  pendingOpen = null;
+  return pending.target;
+}
+
+export function takePushOpen(owner: string): GroupPushOpen | null {
+  const target = takeOpen(owner, false);
+  return target && "groupId" in target ? target : null;
+}
+
+export function takeDirectPushOpen(owner: string): string | null {
+  const target = takeOpen(owner, true);
+  return target && "directPeer" in target ? target.directPeer : null;
 }
