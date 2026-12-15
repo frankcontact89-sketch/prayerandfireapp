@@ -1221,32 +1221,24 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
         <footer className="relative mx-auto flex w-full max-w-[360px] shrink-0 items-center justify-between gap-1 rounded-full bg-secondary px-2 py-2 shadow-md sm:px-3"
           onClick={event => event.stopPropagation()}>
           {menu === "reactions" && <div role="group" aria-label={reactionsLabel}
-            className="absolute bottom-full left-1/2 z-10 mb-2 w-full max-h-[min(52dvh,26rem)] -translate-x-1/2 overflow-y-auto rounded-2xl border border-[#B7893E]/60 bg-popover p-2.5 text-popover-foreground shadow-lg">
-            <div role="group" aria-labelledby="pf-personal-reactions">
-              <p id="pf-personal-reactions" className="mb-1 px-1 text-xs font-semibold">{t("Personal reactions", "Reacciones personales", "Reações pessoais")}</p>
-              <div className="grid grid-cols-6 gap-0.5">
-                {PRAYER_EMOJIS.map(emoji => <button type="button" key={emoji.value} aria-label={localizedReaction(emoji, language)}
-                  className="grid min-h-11 min-w-0 place-items-center rounded-lg text-xl hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                  onClick={() => sendReaction({ emoji: emoji.value })}>{emoji.value}</button>)}
-              </div>
+            className="absolute bottom-full left-1/2 z-10 mb-2 w-full max-h-[min(52dvh,26rem)] -translate-x-1/2 space-y-2.5 overflow-y-auto overscroll-contain rounded-[1.4rem] border border-border bg-popover p-2.5 text-popover-foreground shadow-lg dark:bg-[#1A1416]">
+            <div aria-hidden="true" className="mx-auto mb-2 h-1 w-8 rounded-full bg-muted-foreground/45" />
+            <div role="group" aria-label={t("Personal reactions", "Reacciones personales", "Reações pessoais")} className="grid grid-cols-6 gap-1.5">
+              {PRAYER_EMOJIS.map(emoji => <button type="button" key={emoji.value} aria-label={localizedReaction(emoji, language)}
+                className="grid min-h-11 min-w-0 place-items-center rounded-xl bg-secondary text-xl hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary dark:bg-[#2F2629] dark:hover:bg-[#3C3034]"
+                onClick={() => sendReaction({ emoji: emoji.value })}>{emoji.value}</button>)}
             </div>
-            <div role="group" aria-labelledby="pf-christian-expressions" className="mt-1.5 border-t border-border pt-2">
-              <p id="pf-christian-expressions" className="mb-1.5 px-1 text-xs font-semibold">{t("Christian expressions", "Expresiones cristianas", "Expressões cristãs")}</p>
-              <div className="grid grid-cols-2 gap-1.5">
-                {PRAYER_PHRASES.map(phrase => <button type="button" key={phrase.value}
-                  className="min-h-11 min-w-0 rounded-xl border border-[#B7893E]/45 bg-secondary px-2 py-1 text-xs font-semibold leading-tight text-secondary-foreground hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                  onClick={() => sendReaction({ phrase: phrase.value })}>{localizedReaction(phrase, language)}</button>)}
-              </div>
+            <div role="group" aria-label={t("Christian expressions", "Expresiones cristianas", "Expressões cristãs")} className="grid grid-cols-2 gap-1.5">
+              {PRAYER_PHRASES.map(phrase => <button type="button" key={phrase.value}
+                className="min-h-11 min-w-0 rounded-xl bg-[#5C061F] px-2 py-1 text-xs font-semibold leading-tight text-[#FFE2A3] hover:bg-[#3B071A] focus-visible:bg-[#3B071A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B7893E]"
+                onClick={() => sendReaction({ phrase: phrase.value })}>{localizedReaction(phrase, language)}</button>)}
             </div>
-            <div role="group" aria-labelledby="pf-floating-reactions" className="mt-2 border-t border-border pt-2">
-              <p id="pf-floating-reactions" className="mb-1.5 px-1 text-xs font-semibold">{t("Live floating reactions", "Reacciones flotantes en vivo", "Reações flutuantes ao vivo")}</p>
-              <div className="grid grid-cols-2 gap-2">
-                {PRAYER_FLOATS.map(emoji => <button type="button" key={emoji}
-                  aria-label={emoji === "🔥" ? t("Send floating fire", "Enviar fuego flotante", "Enviar fogo flutuante")
-                    : t("Send floating heart", "Enviar corazón flotante", "Enviar coração flutuante")}
-                  className="min-h-11 touch-manipulation rounded-full border border-[#E5BB70]/75 bg-[#5C061F] text-xl text-white hover:bg-[#3B071A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                  onClick={() => sendFloatingReaction(emoji)}>{emoji}</button>)}
-              </div>
+            <div role="group" aria-label={t("Live floating reactions", "Reacciones flotantes en vivo", "Reações flutuantes ao vivo")} className="flex items-center justify-center gap-4 pb-1 pt-0.5">
+              {PRAYER_FLOATS.map(emoji => <button type="button" key={emoji}
+                aria-label={emoji === "🔥" ? t("Send floating fire", "Enviar fuego flotante", "Enviar fogo flutuante")
+                  : t("Send floating heart", "Enviar corazón flotante", "Enviar coração flutuante")}
+                className={`grid size-14 shrink-0 touch-manipulation place-items-center rounded-full border border-[#B7893E] text-[1.65rem] leading-none text-[#FFE2A3] shadow-[inset_0_1px_0_#FFE2A340,0_1px_3px_#00000030] hover:border-[#E5BB70] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B7893E] ${emoji === "🔥" ? "bg-[#3C281E]" : "bg-[#391C28]"}`}
+                onClick={() => sendFloatingReaction(emoji)}>{emoji}</button>)}
             </div>
           </div>}
           {menu === "route" && <div className="absolute bottom-full left-1/2 z-10 mb-2 w-60 -translate-x-1/2 rounded-2xl border border-border bg-popover p-2 text-sm text-popover-foreground shadow-lg">

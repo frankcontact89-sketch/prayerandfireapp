@@ -146,6 +146,10 @@ test("controlled build signs in only the owner; exact private room survives lang
       await button("Reactions").click();
       const panel = page.getByRole("group", { name: "Reactions", exact: true });
       assert.equal(await panel.getByRole("button").count(), 26);
+      const panelText = await panel.innerText();
+      assert.doesNotMatch(panelText, /Personal reactions|Christian expressions|Live floating reactions/);
+      assert.equal(await panel.getByRole("heading").count(), 0);
+      assert.equal(await panel.getByRole("separator").count(), 0);
       assert.equal(await panel.getByRole("group", { name: "Personal reactions", exact: true }).getByRole("button").count(), 18);
       assert.equal(await panel.getByRole("group", { name: "Christian expressions", exact: true }).getByRole("button").count(), 6);
       assert.equal(await panel.getByRole("group", { name: "Live floating reactions", exact: true }).getByRole("button").count(), 2);
@@ -178,7 +182,19 @@ test("controlled build signs in only the owner; exact private room survives lang
     const live = es.getByRole("group", { name: "Reacciones flotantes en vivo", exact: true });
     const fire = live.getByRole("button", { name: "Enviar fuego flotante", exact: true });
     const heart = live.getByRole("button", { name: "Enviar corazón flotante", exact: true });
+    await page.setViewportSize({ width: 375, height: 640 });
+    assert.equal(await es.evaluate(el => el.scrollHeight > el.clientHeight && getComputedStyle(el).overflowY === "auto"), true);
     await fire.scrollIntoViewIfNeeded();
+    const goldControls = await live.getByRole("button").evaluateAll(buttons => buttons.map(el => {
+      const style = getComputedStyle(el);
+      return { width: el.clientWidth, height: el.clientHeight, radius: parseFloat(style.borderTopLeftRadius), border: style.borderTopColor };
+    }));
+    assert.equal(goldControls.length, 2);
+    for (const style of goldControls) {
+      assert.equal(style.width, style.height);
+      assert.ok(style.width > 44 && style.radius * 2 >= style.width);
+      assert.equal(style.border, "rgb(183, 137, 62)");
+    }
     await assertReadable(fire);
     await fire.dblclick();
     await heart.click();
