@@ -11,7 +11,7 @@ export default defineConfig(() => ({
   },
   plugins: [
     react(),
-    VitePWA({
+    process.env.VITE_PF_PRAYERS_INTERNAL !== "1" && VitePWA({
       registerType: "autoUpdate",
       includeAssets: ["favicon.png", "logo-prayer-fire.png", "logo.png"],
       manifest: {

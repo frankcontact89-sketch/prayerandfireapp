@@ -1,0 +1,129 @@
+// Run the built Prayers profile locally with Playwright Chromium. All backend traffic
+// is intercepted before navigation; only this test's synthetic pins are substituted.
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { createRequire } from "node:module";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+const require = createRequire(import.meta.url);
+const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright-core");
+const base = process.env.PF_TEST_URL || "http://127.0.0.1:4177";
+assert.equal(new URL(base).hostname, "127.0.0.1");
+const fixture = {
+  owner: "10000000-0000-4000-8000-000000000001", guest: "10000000-0000-4000-8000-000000000002",
+  room: "10000000-0000-4000-8000-000000000010", email: "fixture@example.invalid",
+};
+const pins = Object.fromEntries([...readFileSync(new URL("../src/lib/prayers-internal.ts", import.meta.url), "utf8")
+  .matchAll(/^  (room|owner|guest|email): "([a-f0-9]{64})",$/gm)].map(([, k, v]) => [k, v]));
+assert.equal(Object.keys(pins).length, 4);
+const sha = s => createHash("sha256").update(s).digest("hex");
+const origin = "https://xikmhnulxksadgvzajdk.supabase.co";
+const user = { id: fixture.owner, email: fixture.email, aud: "authenticated", role: "authenticated" };
+const session = { access_token: ["e30", Buffer.from(JSON.stringify({ sub: user.id, exp: Math.floor(Date.now()/1000)+3600 })).toString("base64url"), "fixture"].join("."), refresh_token: "fixture", token_type: "bearer", expires_at: Math.floor(Date.now()/1000)+3600, expires_in: 3600, user };
+
+test("controlled build signs in only the owner; exact private room survives language changes; outsiders fail closed", async () => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || "/usr/bin/chromium",
+    args: ["--no-sandbox", "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"] });
+  try {
+    const page = await browser.newPage({ serviceWorkers: "block", viewport: { width: 390, height: 844 } });
+    const calls = { auth: 0, joins: 0, leaves: 0, rooms: 0, unexpected: [] };
+    const debug = [];
+    page.on("pageerror", e => debug.push(e.message));
+    page.on("console", m => { if (m.type() === "error" || m.type() === "warning") debug.push(m.text()); });
+    let invalidRoster = false;
+    await page.routeWebSocket("**/*", socket => {
+      assert.equal(new URL(socket.url()).hostname, new URL(origin).hostname, "no other realtime backend");
+      socket.onMessage(message => {
+        if (typeof message !== "string") return;
+        const raw = JSON.parse(message);
+        const array = Array.isArray(raw);
+        const [joinRef, ref, topic, event] = array ? raw : [raw.join_ref, raw.ref, raw.topic, raw.event];
+        if (event === "phx_join") { assert.equal(topic, "realtime:voice-room:" + fixture.room); calls.joins++; }
+        if (event === "phx_leave") calls.leaves++;
+        if (!ref) return;
+        const payload = { status: "ok", response: {} };
+        socket.send(JSON.stringify(array ? [joinRef, ref, topic, "phx_reply", payload] : { join_ref: joinRef, ref, topic, event: "phx_reply", payload }));
+      });
+    });
+    await page.route("**/*", async route => {
+      const url = new URL(route.request().url());
+      if (url.origin === base) {
+        if (/\/assets\/PrayersInternal-.*\.js$/.test(url.pathname)) {
+          const response = await route.fetch();
+          let code = await response.text();
+          for (const [key, hash] of Object.entries(pins)) {
+            assert.ok(code.includes(hash), "compiled scope pin is absent");
+            code = code.replaceAll(hash, sha(fixture[key]));
+          }
+          return route.fulfill({ response, body: code });
+        }
+        return route.continue();
+      }
+      if (url.origin !== origin) return route.abort();
+      const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "GET,POST,OPTIONS" };
+      const method = route.request().method();
+      if (method === "OPTIONS") return route.fulfill({ status: 204, headers });
+      const json = data => route.fulfill({ status: 200, headers, json: data });
+      switch (method + " " + url.pathname) {
+        case "POST /auth/v1/token":
+          calls.auth++;
+          assert.equal(route.request().postDataJSON().email, fixture.email, "no request for any other account");
+          return json(session);
+        case "GET /auth/v1/user": return json(user);
+        case "POST /auth/v1/logout": return route.fulfill({ status: 204, headers });
+        case "GET /rest/v1/community_groups":
+          calls.rooms++;
+          assert.equal(url.searchParams.get("name"), "eq.Prayers");
+          return json([{ id: fixture.room, name: "Prayers" }]);
+        case "GET /rest/v1/community_group_members":
+          assert.equal(url.searchParams.get("group_id"), "eq." + fixture.room);
+          return json([{ user_id: fixture.owner }, { user_id: fixture.guest }, ...(invalidRoster ? [{ user_id: "other" }] : [])]);
+        case "GET /rest/v1/community_blocks":
+        case "GET /rest/v1/profiles": return json([]);
+        case "POST /rest/v1/rpc/prayer_room_controls":
+          assert.equal(route.request().postDataJSON()._room, fixture.room);
+          return json({ admin: false, moderator: false, removed_users: [] });
+        default: calls.unexpected.push(method + " " + url.pathname); return route.abort();
+      }
+    });
+    const button = name => page.getByRole("button", { name, exact: true }).first();
+    const signIn = async email => {
+      await page.getByLabel("Email", { exact: true }).fill(email);
+      await page.getByLabel("Password", { exact: true }).fill("synthetic-password");
+      await button("Sign in").click();
+    };
+    const shown = locator => locator.waitFor({ state: "visible", timeout: 5000 }).catch(async error => {
+      throw new Error((await page.locator("body").innerText()) + "\n" + JSON.stringify(calls) + "\n" + debug.join("\n"), { cause: error });
+    });
+    await page.goto(base + "/community?invite=outside");
+    await signIn("third@example.invalid");
+    await shown(page.getByRole("alert"));
+    assert.equal(calls.auth, 0);
+    await signIn(fixture.email);
+    await shown(button("Open without notifying"));
+    assert.equal(calls.auth, 1);
+    assert.equal(calls.rooms, 1);
+    assert.equal(calls.joins, 0, "no auto-join from a path or invite");
+    await button("Open without notifying").click();
+    await shown(button("Minimize call"));
+    await button("Minimize call").click();
+    for (const [label, lang, back] of [
+      ["Interface language", "es", "Volver a la llamada"],
+      ["Idioma de la interfaz", "pt", "Voltar à chamada"],
+      ["Idioma da interface", "en", "Return to call"],
+    ]) {
+      await page.getByLabel(label).selectOption(lang);
+      await shown(button(back));
+    }
+    assert.equal(calls.joins, 1);
+    assert.equal(calls.leaves, 0);
+    await button("Leave call for me").click();
+    await shown(button("Sign out"));
+    invalidRoster = true;
+    await page.reload();
+    await shown(page.getByRole("alert"));
+    assert.equal(await button("Open without notifying").count(), 0);
+    assert.equal(calls.joins, 1);
+    assert.deepEqual(calls.unexpected, []);
+  } finally { await browser.close(); }
+});

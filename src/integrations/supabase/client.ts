@@ -2,6 +2,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { createStageAuthFetch } from '@/lib/auth-connection';
 import type { Database } from './types';
+import { prayersInternal, prayersPolicy, PRAYERS_ORIGIN } from '@/lib/prayers-internal';
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
 const SUPABASE_PUBLISHABLE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
@@ -19,10 +20,14 @@ export const prayerProductsTable = import.meta.env.VITE_PF_ISOLATED_STAGE === "1
 export const isIsolatedAuth = import.meta.env.VITE_PF_ISOLATED_STAGE === "1";
 export const usesPrivateAuthNetwork = isIsolatedAuth && new URL(SUPABASE_URL).hostname.endsWith(".ts.net");
 
+if (prayersInternal && (!isIsolatedAuth || SUPABASE_URL !== PRAYERS_ORIGIN || !SUPABASE_PUBLISHABLE_KEY?.startsWith("sb_publishable_"))) {
+  throw new Error("Invalid configuration for the private audio test");
+}
 export const supabase = createClient<AppDatabase>(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
-  ...(isIsolatedAuth ? { global: { fetch: createStageAuthFetch(new URL(SUPABASE_URL).origin) } } : {}),
+  ...(isIsolatedAuth ? { global: { fetch: createStageAuthFetch(new URL(SUPABASE_URL).origin, prayersInternal ? prayersPolicy.fetch : undefined) } } : {}),
   auth: {
     persistSession: true,
+    ...(prayersInternal ? { storageKey: "pf-prayers-internal-auth", detectSessionInUrl: false } : {}),
     autoRefreshToken: true,
   }
 });

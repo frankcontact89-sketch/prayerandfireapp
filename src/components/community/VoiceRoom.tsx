@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 
 import { Mic, MicOff, Hand, MoreHorizontal, ChevronDown, Users, Volume2, AudioLines, Phone, Smartphone, Bluetooth, Headphones, Check, Settings2 } from "lucide-react";
 import { nativePrayerAudio, prayerAudioRoute } from "./prayerAudioRoute";
 import { supabase } from "@/integrations/supabase/client";
+import { prayersPolicy } from "@/lib/prayers-internal";
 
 // Small-group WebRTC beta: Realtime broadcasts are signaling only; microphone
 // audio flows peer-to-peer. Private Realtime channel policies are required.
@@ -567,6 +568,10 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
         await channelClosed.current.catch(error => { console.warn('[voice-room] previous channel cleanup failed', error); });
         if (cancelled || generation.current !== thisGeneration) return;
         phase = "authentication";
+        if (import.meta.env.VITE_PF_PRAYERS_INTERNAL === "1" && !prayersPolicy.allowsRoom(groupId, userId)) {
+          fail("CONTROLLED_ROOM_DENIED", false, "denied");
+          return;
+        }
         const { data: sessionData, error: authError } = await supabase.auth.getSession();
         if (authError || !sessionData.session?.access_token) {
           fail("SESSION_UNAVAILABLE", false, "session");
@@ -1109,7 +1114,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
               const avatar = profile?.avatar_url || (local ? userAvatar : null);
               const talking = !isMuted && !blockedUsers.has(person.id) && speaking.has(person.id);
               return <div key={person.id} className={`flex min-w-0 flex-col items-center gap-2 px-1 ${participants.length === 1 ? "basis-full" : "basis-1/3"}`}>
-                <button type="button" disabled={local || blockStatus === "sending"} aria-label={displayName} onClick={() => { setSelectedPerson(person.id); setProfileOpen(false); setContactError(false); setReportStatus(undefined); setBlockStatus(undefined); setModerationStatus(undefined); }}
+                <button type="button" disabled={local || import.meta.env.VITE_PF_PRAYERS_INTERNAL === "1" || blockStatus === "sending"} aria-label={displayName} onClick={() => { setSelectedPerson(person.id); setProfileOpen(false); setContactError(false); setReportStatus(undefined); setBlockStatus(undefined); setModerationStatus(undefined); }}
                   className={`relative grid place-items-center rounded-full bg-[#5C061F] font-semibold text-[#FFE6B2] size-[clamp(3.75rem,22vw,6rem)] text-xl sm:text-2xl ${talking ? "ring-2 ring-[#BB8A3E] ring-offset-2 ring-offset-background" : ""}`}>
                   {talking && <span aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-full ring-2 ring-[#C39143] motion-safe:animate-ping" />}
                   {displayName.trim().split(/\s+/).slice(0, 2).map(word => word[0]).join("").toUpperCase()}
