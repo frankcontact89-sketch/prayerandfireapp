@@ -1,3 +1,5 @@
+import LivePrayerPreview from "@/components/community/LivePrayerPreview";
+import { previewParticipants, type PreviewParticipant } from "@/components/community/prayerPresencePreview";
 import { createConversationMemory } from "@/components/community/conversationMemory";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -140,7 +142,7 @@ export default function CommunityV2(){
  const refreshBusy = useRef(false);
  const [livePrayerIds, setLivePrayerIds] = useState<string[]>([]);
  const [livePrayerProfiles, setLivePrayerProfiles] = useState<{ id: string; avatar_url: string | null; username: string | null }[]>([]);
- const [groupPrayerActivity, setGroupPrayerActivity] = useState<Record<string, { count: number; name?: string }>>({});
+ const [groupPrayerActivity, setGroupPrayerActivity] = useState<Record<string, PreviewParticipant[]>>({});
  const [liveRooms, setLiveRooms] = useState<Record<string, number>>({});
  const[groups,setGroups]=useState<Group[]>([]),[selected,setSelected]=useState<Group|null>(null),[msgs,setMsgs]=useState<Msg[]>([]),[senders,setSenders]=useState<Record<string,Sender>>({}),[q,setQ]=useState(""),[filter,setFilter]=useState<"all"|"unread"|"favorites"|"groups">("all"),[create,setCreate]=useState(false),[info,setInfo]=useState(false),[draft,setDraft]=useState(""),[rec,setRec]=useState(false),[edit,setEdit]=useState(false),[name,setName]=useState(""),[desc,setDesc]=useState(""),[confirmDel,setConfirmDel]=useState<Msg|null>(null),[menu,setMenu]=useState<Msg|null>(null),[replyTo,setReplyTo]=useState<Msg|null>(null),[reactions,setReactions]=useState<Record<string,Rx[]>>({}),[reactBar,setReactBar]=useState<Msg|null>(null),[emojiPicker,setEmojiPicker]=useState<Msg|null>(null),[rxDetail,setRxDetail]=useState<Msg|null>(null),[starredIds,setStarredIds]=useState<Set<string>>(new Set()),[flash,setFlash]=useState("");
  const[chatSearch,setChatSearch]=useState(false),[csq,setCsq]=useState(""),[mediaOpen,setMediaOpen]=useState(false),[imageViewer,setImageViewer]=useState<{url:string;title?:string}|null>(null),[readCounts,setReadCounts]=useState<Record<string,number>>({}),[deliveredCounts,setDeliveredCounts]=useState<Record<string,number>>({});
@@ -1076,10 +1078,10 @@ export default function CommunityV2(){
   if (access !== "approved" || !prayerObserverId || !watchedPrayerGroups) return;
   let disposed = false;
   const watches: ReturnType<typeof supabase.channel>[] = [];
-  const update = (id: string, count: number, name?: string) => {
+  const update = (id: string, people: PreviewParticipant[]) => {
    if (disposed) return;
-   setGroupPrayerActivity(current => current[id]?.count === count && current[id]?.name === name
-    ? current : { ...current, [id]: { count, name } });
+   setGroupPrayerActivity(current => JSON.stringify(current[id] ?? []) === JSON.stringify(people)
+    ? current : { ...current, [id]: people });
   };
 
   void (async () => {
@@ -1095,12 +1097,9 @@ export default function CommunityV2(){
     });
     watches.push(watch);
     watch.on("presence", { event: "sync" }, () => {
-     const participants = Object.entries(watch.presenceState<{ name?: string }>())
-      .filter(([key, entries]) => /^[a-f0-9-]{36}$/i.test(key) && entries.length > 0);
-     const name = participants.length === 1 ? participants[0][1][0]?.name : undefined;
-     update(id, participants.length, name);
+     update(id, previewParticipants(watch.presenceState<{ name?: string; muted?: boolean; speakingAt?: number }>(), Date.now()));
     }).subscribe(status => {
-     if (status !== "SUBSCRIBED") update(id, 0);
+     if (status !== "SUBSCRIBED") update(id, []);
     });
    }
   })().catch(() => {});
@@ -1258,7 +1257,11 @@ export default function CommunityV2(){
    </AlertDialogContent>
   </AlertDialog>
   <div ref={setMinimizedCallHost} className="shrink-0 empty:hidden" />
- {livePrayerInvite}
+ {selected.id !== activeRoomId && me?.id && (groupPrayerActivity[selected.id]?.length ?? 0) > 0
+  ? <LivePrayerPreview key={selected.id} people={groupPrayerActivity[selected.id]} profiles={members} name={selected.name} L={L}
+    onJoin={() => openCall({ groupId:selected.id, name:selected.name, userId:me.id, userName:me.name||t.member, userAvatar:me.avatar, language:lang, notifyOnStart:false })} />
+  : livePrayerInvite}
+
   {chatSearch&&<div className="shrink-0 border-b border-border bg-background px-3 py-2"><div className="h-11 rounded-xl bg-secondary text-foreground border border-border px-3 flex items-center gap-2"><Search className="w-4 h-4 text-zinc-500"/><input autoFocus value={csq} onChange={e=>setCsq(e.target.value)} placeholder={searchMessagesLabel} className="flex-1 bg-transparent outline-none text-sm min-w-0"/><button onClick={()=>{setChatSearch(false);setCsq("")}} aria-label={t.cancel}><X className="w-4 h-4"/></button></div></div>}
   {pinned.length>0&&<div className="shrink-0 px-3 py-2 bg-zinc-950 border-b border-white/10 space-y-1.5">{pinned.slice(0,3).map(p=><div key={p.id} className="flex items-center gap-2"><button onClick={()=>jumpToMsg(p.id)} className="flex-1 min-w-0 flex items-center gap-2 text-left"><Pin className="w-4 h-4 text-[#E5BB70] shrink-0"/><span className="flex-1 min-w-0 truncate text-xs"><b className="text-[#E7BC7B]">{pinnedLabel}</b> <span className="text-zinc-300">{replyPreview(p)}</span></span></button>{canManageGroup(selected)&&<button onClick={()=>togglePin(p)} aria-label={unpinLabel} className="w-7 h-7 rounded-full bg-zinc-900 grid place-items-center shrink-0"><PinOff className="w-3.5 h-3.5 text-zinc-400"/></button>}</div>)}</div>}
   <main className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 pt-3 pb-6 space-y-3.5" style={chatBackgroundStyle}>
@@ -1521,18 +1524,16 @@ export default function CommunityV2(){
  {directMenuId===chat.thread.id&&<div className="flex flex-wrap gap-2 px-2 pb-3"><button type="button" className="min-h-11 rounded-xl border border-border px-3 text-sm" onClick={()=>saveDirectPref(chat.thread.id,{favorite:!chat.pinned})}>{chat.pinned?L("Remove favorite","Quitar de favoritos","Remover dos favoritos"):L("Add to favorites","Agregar a favoritos","Adicionar aos favoritos")}</button><button type="button" className="min-h-11 rounded-xl border border-border px-3 text-sm" onClick={()=>saveDirectPref(chat.thread.id,{archived:!showArchived})}>{showArchived?unarchiveLabel:L("Archive","Archivar","Arquivar")}</button></div>}
  </div>:((g)=><div key={g.id} className="flex items-center gap-1 border-b border-border">
  <button type="button" onClick={()=>setSelected(g)} className="min-w-0 flex-1 min-h-[76px] text-left flex items-center gap-3 px-2 py-3 active:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D5AD6C] rounded-lg">{g.avatar?<img src={g.avatar} alt="" className="w-14 h-14 shrink-0 rounded-full object-cover border border-[#D5AD6C]/20"/>:<span className="w-14 h-14 shrink-0 rounded-full border border-[#E5BB70]/45 bg-[#5C061F] grid place-items-center"><img src={brandLogo} alt="" className="h-full w-full rounded-full object-cover" /></span>}<div className="min-w-0 flex-1"><div className="flex justify-between items-baseline gap-2"><div className="font-bold text-[16px] truncate flex items-center gap-1">{g.favorite&&<Star className="w-3.5 h-3.5 fill-current text-[#E5BB70] shrink-0"/>}<span className="truncate">{g.name}</span></div><span className={`shrink-0 text-[11px] tabular-nums ${g.unread>0?"text-[#D5AD6C] font-semibold":"text-muted-foreground"}`}>{g.lastTime}</span></div><div className="flex justify-between items-center gap-2"><div className={`min-w-0 flex-1 text-[13px] truncate mt-1 ${g.unread>0?"text-foreground font-medium":"text-muted-foreground"}`}>{groupSubtitle(g)}</div><div className="flex items-center gap-1 shrink-0">{g.muted&&<BellOff className="w-3.5 h-3.5 text-muted-foreground"/>}{g.unread>0&&<span className="min-w-5 h-5 px-1.5 rounded-full bg-[#5C061F] border border-[#D5AD6C]/40 text-[#FFE3AE] text-[11px] font-bold grid place-items-center shrink-0">{g.unread}</span>}</div></div>
-  {groupPrayerActivity[g.id]?.count > 0 && <span className="mt-1 block truncate text-xs font-medium text-emerald-700 dark:text-emerald-400">
-   {groupPrayerActivity[g.id].name
-    ? L(`👋 ${groupPrayerActivity[g.id].name} wants to talk…`, `👋 ${groupPrayerActivity[g.id].name} quiere hablar…`, `👋 ${groupPrayerActivity[g.id].name} quer falar…`)
-    : participantCount(groupPrayerActivity[g.id].count)}
+  {(groupPrayerActivity[g.id]?.length ?? 0) > 0 && <span className="mt-1 block truncate text-xs font-medium text-foreground">
+   {L("Prayer live", "Oración en vivo", "Oração ao vivo")} · {participantCount(groupPrayerActivity[g.id].length)}
   </span>}</div></button>
-  {((groupPrayerActivity[g.id]?.count ?? 0) > 0 || connectedRoomId === g.id) && <button type="button"
-   className="mr-2 grid size-11 shrink-0 place-items-center rounded-full bg-secondary text-emerald-700 dark:text-emerald-400"
+  {((groupPrayerActivity[g.id]?.length ?? 0) > 0 || connectedRoomId === g.id) && <button type="button"
+   className="mr-2 min-h-11 shrink-0 rounded-full bg-[#5C061F] px-3 text-xs font-semibold text-[#FFE2A3]"
    aria-label={L(`Join prayer in ${g.name}`, `Unirse a la oración en ${g.name}`, `Entrar na oração em ${g.name}`)}
    onClick={() => {
     if (!me?.id) return;
     setSelected(g);
     openCall({groupId:g.id,name:g.name,userId:me.id,userName:me.name||t.member,userAvatar:me.avatar,language:lang,notifyOnStart:false});
-   }}><Phone className="size-4" aria-hidden="true" /></button>}
+   }}>{connectedRoomId === g.id ? L("Return", "Volver", "Voltar") : L("Join", "Unirse", "Entrar")}</button>}
  </div>)(chat.group))}</div>{noAccessGroup&&<div className="fixed inset-0 z-[130] bg-black/80 grid place-items-center px-8" onClick={()=>setNoAccessGroup(null)}><div onClick={e=>e.stopPropagation()} className="w-full max-w-sm rounded-3xl bg-card border border-border p-6 text-center">{noAccessGroup.avatar?<img src={noAccessGroup.avatar} alt="" className="w-16 h-16 rounded-full object-cover mx-auto"/>:<span className="w-16 h-16 rounded-full bg-[#5C061F] border border-[#E5BB70]/45 mx-auto grid place-items-center"><img src={brandLogo} alt="" className="h-full w-full rounded-full object-cover" /></span>}<b className="block mt-4 text-lg">{noAccessGroup.name}</b><p className="mt-1 text-xs text-muted-foreground">{noAccessGroup.memberCount} {noAccessGroup.memberCount===1?t.member:t.members}</p><b className="block mt-4 text-[#E5BB70] text-sm">{t.noAccessTitle}</b><p className="mt-2 text-sm text-muted-foreground">{t.noAccessBody}</p><button onClick={()=>setNoAccessGroup(null)} className="mt-6 w-full h-12 rounded-2xl bg-secondary">{t.back}</button></div></div>}{pushSheet&&<div className="fixed inset-0 z-[140] bg-black/80 flex items-end" onClick={()=>setPushSheet(false)}><div onClick={e=>e.stopPropagation()} className="w-full rounded-t-3xl bg-card border-t border-border p-5 pb-[max(20px,env(safe-area-inset-bottom))]"><div className="flex justify-between items-center mb-3"><b>{pushSettingsLabel}</b><button onClick={()=>setPushSheet(false)} aria-label={t.cancel}><X/></button></div><PushToggle lang={lang}/></div></div>}{canCreate&&<CreateGroupModal open={create} onClose={()=>setCreate(false)} onCreate={createGroup} language={lang}/>}</div></div>;
 }

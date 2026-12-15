@@ -19,14 +19,29 @@ test("English → Spanish → Portuguese → English retains QA profile, groups,
     const page = await browser.newPage({ viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
     if (process.env.PF_DEBUG_TEST) { page.on("console", m => console.log(m.text())); page.on("pageerror", e => console.log(e.message)); page.on("websocket", ws => console.log("SOCKET", new URL(ws.url()).pathname)); }
     const uid = "10000000-0000-4000-8000-000000000001";
+    const guest = "10000000-0000-4000-8000-000000000002";
+    let groupObserver;
+    let groupCall;
+    let groupJoin = 0;
+    let joinedMuted;
+    const voiceActions = [];
+    let individuallyMuted = [];
+    let requests = [guest];
+    let massMuted = false;
     const gid = "20000000-0000-4000-8000-000000000001";
     const user = { id: uid, email: "qa@example.invalid", aud: "authenticated", role: "authenticated" };
     const session = { access_token: ["e30", Buffer.from(JSON.stringify({ sub: uid, exp: Math.floor(Date.now()/1000)+3600 })).toString("base64url"), "fixture"].join("."), refresh_token: "fixture", token_type: "bearer", expires_at: Math.floor(Date.now()/1000)+3600, expires_in: 3600, user };
     await page.addInitScript(s => {
       if (!localStorage.getItem("sb-fixture-auth-token")) localStorage.setItem("sb-fixture-auth-token", JSON.stringify(s));
+      window.fixtureMicRequests = 0;
+      Object.defineProperty(navigator.mediaDevices, "getUserMedia", { configurable: true, value: () => {
+        window.fixtureMicRequests++;
+        return Promise.reject(new Error("A remote action must not capture audio"));
+      }});
     }, session);
     const activity = { joins: 0, leaves: 0, auth: 0, profiles: 0, denied: false };
     const ownJoins = new Set();
+    const notices = [];
     let persistedName = "QA Stable Profile";
     let rejectProfileWrites = false;
     let profileWrites = 0;
@@ -44,6 +59,16 @@ test("English → Spanish → Portuguese → English retains QA profile, groups,
           ownJoins.add(ref); activity.joins++;
         }
         if (topic === "realtime:voice-room:community-general" && event === "phx_leave" && ownJoins.has(joinRef)) activity.leaves++;
+        if (topic === "realtime:voice-room:" + gid) {
+          if (event === "phx_join") {
+            assert.equal(requestPayload.config.private, true);
+            const send = data => socket.send(JSON.stringify(array ? [ref, null, topic, "presence_state", data] :
+              { join_ref: ref, ref: null, topic, event: "presence_state", payload: data }));
+            if (requestPayload.config.presence.key === "observer:" + uid) groupObserver = send;
+            if (requestPayload.config.presence.key === uid) { groupCall = send; groupJoin++; }
+          }
+          if (event === "presence" && requestPayload?.event === "track") joinedMuted = requestPayload.payload?.muted;
+        }
         if (!ref) return;
         const payload = { status: "ok", response: { postgres_changes: (requestPayload?.config?.postgres_changes ?? []).map((filter, id) => ({ ...filter, id: id + 1 })) } };
         socket.send(JSON.stringify(array ? [joinRef, ref, topic, "phx_reply", payload] : { join_ref: joinRef, ref, topic, event: "phx_reply", payload }));
@@ -55,6 +80,7 @@ test("English → Spanish → Portuguese → English retains QA profile, groups,
       if (url.hostname !== "fixture.invalid") return route.abort();
       const path = url.pathname.split("/").pop();
       const method = route.request().method();
+      if (method === "POST" && path === "community-push") notices.push(route.request().postData());
       const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "GET,HEAD,POST,PATCH,DELETE,OPTIONS", "access-control-expose-headers": "content-range", "content-range": "0-0/1" };
       if (method === "OPTIONS") return route.fulfill({ status: 204, headers });
       if (path === "profiles" && method === "POST") profileInserts++;
@@ -68,11 +94,27 @@ test("English → Spanish → Portuguese → English retains QA profile, groups,
         persistedName = route.request().postDataJSON().username;
       }
       if (path === "user_phone_numbers" && !["GET", "HEAD"].includes(method)) phoneWrites++;
+      if (path === "prayer_room_voice_action") {
+        const action = route.request().postDataJSON();
+        assert.equal(action._room, gid);
+        voiceActions.push(action);
+        if (action._action === "mute") individuallyMuted = [guest];
+        if (action._action === "grant") { requests = []; individuallyMuted = []; }
+        if (action._action === "mute_all") massMuted = true;
+        return route.fulfill({ status: 200, headers, json: null });
+      }
+      if (path === "prayer_room_controls" && route.request().postDataJSON()?._room === gid) {
+        return route.fulfill({ status: 200, headers, json: {
+          admin: true, moderator: true, removed_users: [], voice_version: 1, mic_muted: false, voice_requested: false,
+          voice_requests: requests, mic_muted_users: individuallyMuted,
+          mute_all_active: massMuted, mute_all_exempt_users: [uid], turn_at: null,
+        } });
+      }
       const profile = { id: uid, username: persistedName, email: user.email, avatar_url: null };
       const group = { id: gid, name: "QA Stable Group", description: "QA only", updated_at: "2026-12-15T12:00:00Z", created_by: uid };
       const rows = {
-        user, profiles: [profile],
-        community_group_members: [{ group_id: gid, user_id: uid, role: "admin" }],
+        user, profiles: [profile, ...(url.searchParams.get("id")?.includes(guest) ? [{ id: guest, username: "Fixture speaker", avatar_url: "/prayer-fire-official-logo.webp" }] : [])],
+        community_group_members: [{ group_id: gid, user_id: uid, role: "admin" }, ...(url.searchParams.has("group_id") ? [{group_id: gid, user_id: guest, role: "member"}] : [])],
         community_groups: [group],
         community_group_inbox_summaries: [{ group_id: gid, member_count: 2, unread_count: 0 }],
         community_can_create_group: false,
@@ -95,6 +137,49 @@ test("English → Spanish → Portuguese → English retains QA profile, groups,
     await button("Community").click();
     await shown(page.getByText("QA Stable Group", { exact: true }));
     await shown(page.getByText("QA Stable Profile", { exact: true }));
+    for (let attempt = 0; !groupObserver && attempt < 50; attempt++) await new Promise(resolve => setTimeout(resolve, 40));
+    assert.ok(groupObserver, "existing private group observer connects");
+    const presence = () => ({ [guest]: { metas: [{ phx_ref: "fixture-guest", name: "Fixture speaker", muted: false, speakingAt: Date.now() - 500 }] } });
+    groupObserver(presence());
+    await shown(button("Join prayer in QA Stable Group"));
+    await page.getByRole("button").filter({ has: page.getByText("QA Stable Group", { exact: true }) }).first().click();
+    let preview = page.getByRole("region", { name: "Prayer live" });
+    await shown(preview.getByText("1 connected", { exact: true }));
+    await shown(preview.getByText("Fixture speaker", { exact: true }));
+    await shown(preview.getByText("Speaking", { exact: true }));
+    await shown(preview.locator("img"));
+    groupObserver({ [guest]: { metas: [{ phx_ref: "fixture-guest", name: "Fixture speaker", muted: true }] } });
+    await shown(preview.getByText("Listening", { exact: true }));
+    groupObserver({});
+    await preview.waitFor({ state: "hidden" });
+    groupObserver(presence());
+    await shown(preview.getByText("Speaking", { exact: true }));
+    await button("Join prayer in QA Stable Group", preview).click();
+    await shown(page.getByText("Prayer in progress", { exact: true }));
+    assert.equal(groupJoin, 1);
+    assert.ok(groupCall);
+    assert.equal(joinedMuted, true);
+    assert.equal(notices.length, 0);
+    groupCall(presence());
+    await shown(button("Fixture speaker"));
+    await button("Fixture speaker").click();
+    await shown(button("Mute microphone"));
+    await button("Mute microphone").click();
+    await shown(page.getByText("Action applied", { exact: true }));
+    assert.equal(await button("Mute microphone").isEnabled(), false);
+    await button("Give the floor").click();
+    await shown(page.getByText("Action applied", { exact: true }));
+    assert.equal(await button("Give the floor").count(), 0);
+    await button("Close").click();
+    await button("Mute everyone").click();
+    await page.waitForFunction(() => [...document.querySelectorAll("button")].some(e => e.textContent.trim() === "Mute everyone" && !e.disabled));
+    assert.deepEqual(voiceActions.map(a => [a._action, a._target]), [["mute", guest], ["grant", guest], ["mute_all", null]]);
+    assert.equal(await page.evaluate(() => window.fixtureMicRequests), 0);
+    await button("Minimize call").click();
+    await shown(button("Return to call"));
+    assert.equal(groupJoin, 1, "minimizing in group chat does not rejoin");
+    await button("Leave call for me").click();
+    await button("Back").click();
     await page.getByRole("button", { name: /24h|Prayer Room/i }).first().click({ timeout: 4000 });
     await button("Start prayer call").click();
     await shown(page.getByText("Prayer in progress", { exact: true }));

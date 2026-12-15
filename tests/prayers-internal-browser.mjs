@@ -140,26 +140,50 @@ test("controlled build signs in only the owner; exact private room survives lang
     await button("Open without notifying").click();
     await shown(button("Minimize call"));
     await shown(page.getByText("Prayer in progress", { exact: true }));
-    for (const mode of ["dark", "light"]) {
-      await page.emulateMedia({ colorScheme: mode });
-      await page.waitForFunction(mode => document.documentElement.classList.contains(mode), mode);
-      await button("Reactions").click();
-      const panel = page.getByRole("group", { name: "Reactions", exact: true });
-      assert.equal(await panel.getByRole("button").count(), 26);
-      const panelText = await panel.innerText();
-      assert.doesNotMatch(panelText, /Personal reactions|Christian expressions|Live floating reactions/);
-      assert.equal(await panel.getByRole("heading").count(), 0);
-      assert.equal(await panel.getByRole("separator").count(), 0);
-      assert.equal(await panel.getByRole("group", { name: "Personal reactions", exact: true }).getByRole("button").count(), 18);
-      assert.equal(await panel.getByRole("group", { name: "Christian expressions", exact: true }).getByRole("button").count(), 6);
-      assert.equal(await panel.getByRole("group", { name: "Live floating reactions", exact: true }).getByRole("button").count(), 2);
-      assert.equal(await panel.getByRole("textbox").count(), 0);
-      assert.equal(await panel.getByText("More emojis", { exact: true }).count(), 0);
-      const amen = panel.getByRole("button", { name: "Amen", exact: true });
-      await amen.hover();
-      await assertReadable(amen);
-      await button("Reactions").click();
+    for (const [label, language, panelName, sectionNames, phrase] of [
+      ["Interface language", "en", "Reactions", ["Personal reactions", "Christian expressions", "Live floating reactions"], "Holy, Holy, Holy"],
+      ["Interface language", "es", "Reacciones", ["Reacciones personales", "Expresiones cristianas", "Reacciones flotantes en vivo"], "Santo, Santo, Santo"],
+      ["Idioma de la interfaz", "pt", "Reações", ["Reações pessoais", "Expressões cristãs", "Reações flutuantes ao vivo"], "Santo, Santo, Santo"],
+    ]) {
+      await page.locator("main select").selectOption(language, { force: true });
+      for (const mode of ["dark", "light"]) {
+        await page.emulateMedia({ colorScheme: mode });
+        await page.waitForFunction(mode => document.documentElement.classList.contains(mode), mode);
+        for (const [width, height] of [[320, 568], [375, 667], [390, 844], [430, 932]]) {
+          await page.setViewportSize({ width, height });
+          await button(panelName).click();
+          const panel = page.getByRole("group", { name: panelName, exact: true });
+          assert.equal(await panel.getByRole("button").count(), 26);
+          assert.doesNotMatch(await panel.innerText(), new RegExp(sectionNames.join("|")));
+          assert.equal(await panel.getByRole("heading").count(), 0);
+          assert.equal(await panel.getByRole("separator").count(), 0);
+          const groups = sectionNames.map(name => panel.getByRole("group", { name, exact: true }).getByRole("button"));
+          for (let j = 0; j < 3; j++) assert.equal(await groups[j].count(), [18, 6, 2][j]);
+          assert.equal(await panel.getByRole("textbox").count(), 0);
+          assert.equal(await panel.getByText("More emojis", { exact: true }).count(), 0);
+          const size = await panel.evaluate(el => ({ height: el.getBoundingClientRect().height, scroll: el.scrollHeight > el.clientHeight,
+            needed: innerHeight, min: Math.min(...[...el.querySelectorAll("button")].map(btn => Math.min(btn.getBoundingClientRect().width, btn.getBoundingClientRect().height))) }));
+          assert.ok(size.height / size.needed >= .30 && size.height / size.needed <= .40, JSON.stringify({width,height,language,mode,size}));
+          assert.ok(size.min >= 43.99, JSON.stringify({width,height,language,mode,size}));
+          if (width <= 375) assert.equal(size.scroll, true);
+          const longest = panel.getByRole("button", { name: phrase, exact: true });
+          await longest.scrollIntoViewIfNeeded();
+          const pill = longest.locator("span");
+          await assertReadable(pill);
+          assert.ok((await pill.boundingBox()).height < (await longest.boundingBox()).height);
+          const rows = await pill.evaluate(el => {
+            const range = document.createRange();
+            range.selectNodeContents(el);
+            return range.getClientRects().length;
+          });
+          assert.equal(rows, 1);
+          assert.equal(await groups[0].first().evaluate(el => getComputedStyle(el).backgroundColor), "rgba(0, 0, 0, 0)");
+          await button(panelName).click();
+        }
+      }
     }
+    await page.locator("main select").selectOption("en", { force: true });
+    await page.setViewportSize({ width: 390, height: 844 });
     roomSocket("presence_state", { [fixture.guest]: { metas: [{ name: "Fixture guest", muted: true, phx_ref: "guest" }] } });
     await shown(page.getByText(/2 participants/));
     roomSocket("broadcast", { event: "reaction", payload: { from: "third", phrase: "holy" } });

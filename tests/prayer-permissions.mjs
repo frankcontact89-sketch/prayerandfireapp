@@ -32,6 +32,52 @@ for(const file of ['20261125190000_prayer_audience.sql','20261125191000_communit
  await db.exec(await readFile('supabase/migrations/'+file,'utf8'));
 }
 async function as(role,id){await db.exec(`reset role; set role ${role}; set app.user_id = '${id}';`);}
+// Test new permissions with actual isolated PostgreSQL after legacy migrations.
+await db.exec(await readFile('supabase/migrations/20261215220500_prayer_room_voice_controls.sql','utf8'));
+await db.query("update public.community_group_members set role='admin' where group_id=$1 and user_id=$2",[groupA,admin]);
+const voice = (room, action, target = null) => db.query(
+  'select public.prayer_room_voice_action($1,$2,$3)', [room, target, action]);
+const controls = async (room) => (await db.query(
+  'select public.prayer_room_controls($1) as state', [room])).rows[0].state;
+await as('authenticated', outsider);
+await assert.rejects(controls(groupA), /denied/i);
+await assert.rejects(voice(groupA, 'request'), /denied/i);
+await as('authenticated', one);
+await assert.rejects(voice(groupA, 'mute', admin), /required/i);
+await assert.rejects(voice(groupA, 'request', admin), /own request/i);
+await voice(groupA, 'request');
+assert.equal((await controls(groupA)).voice_requested, true);
+assert.deepEqual((await controls(groupA)).voice_requests, []);
+await as('authenticated', admin);
+assert.deepEqual((await controls(groupA)).voice_requests, [one]);
+await voice(groupA, 'mute', one);
+assert.deepEqual((await controls(groupA)).mic_muted_users, [one]);
+await as('authenticated', one);
+assert.equal((await controls(groupA)).mic_muted, true);
+assert.equal((await controls(groupB)).mic_muted, false);
+await assert.rejects(db.query('select * from public.prayer_room_voice_policy'), /permission/i);
+await as('authenticated', admin);
+await voice(groupA, 'grant', one);
+await assert.rejects(voice(groupA, 'grant', one), /No pending request/);
+await as('authenticated', one);
+assert.equal((await controls(groupA)).mic_muted, false);
+assert.ok((await controls(groupA)).turn_at);
+await as('authenticated', admin);
+await voice(groupA, 'mute_all');
+assert.equal((await controls(groupA)).mute_all_active, true);
+assert.deepEqual((await controls(groupA)).mute_all_exempt_users, [admin]);
+assert.equal((await controls(groupA)).mic_muted, false);
+assert.equal((await controls(groupB)).mute_all_active, false);
+await as('authenticated', one);
+assert.equal((await controls(groupA)).mic_muted, true);
+await voice(groupA, 'request');
+await voice(groupA, 'cancel');
+await as('authenticated', admin);
+await assert.rejects(voice(groupA, 'grant', one), /No pending request/);
+await db.exec('reset role; truncate public.prayer_room_voice_policy, public.prayer_room_participant_controls;');
+await db.query("update public.community_group_members set role='member' where group_id=$1 and user_id=$2",[groupA,admin]);
+console.log('Verified scoped mute, mute-all, and consent requests without mutating other rooms.');
+
 const send=(recipient)=>db.query('insert into public.community_direct_messages (recipient_id,body) values ($1,$2)',[recipient,'Hello']);
 const read=()=>db.query('select sender_id,recipient_id from public.community_direct_messages');
 await as('authenticated',one);
