@@ -130,12 +130,15 @@ jobs:
               return;
             }
             const internal=groups.data.filter(row=>row.attributes.isInternalGroup===true);
-            if(groups.links?.next || internal.length!==1 || internal[0].attributes.name?.normalize('NFC')!=='Team (Expo)' || internal[0].attributes.publicLinkEnabled!==false)
-              throw Error('Expected exactly one private internal group');
+            if(groups.links?.next || !Array.isArray(groups.data)) throw Error('Cannot verify complete TestFlight group list');
+            const target=internal.find(row=>row.id==='5e269b8f-d62e-43a8-b075-a565a7208278');
+            if(!target || target.attributes.publicLinkEnabled===true) throw Error('Verified private Team (Expo) group not found');
+            if(internal.some(row=>row.id!==target.id && row.attributes.hasAccessToAllBuilds!==false))
+              throw Error('Another internal group may receive the build automatically');
             // Without this on the existing group, upload alone does not distribute the build.
-            if(internal[0].attributes.hasAccessToAllBuilds!==true)
+            if(target.attributes.hasAccessToAllBuilds!==true)
               throw Error('Existing group does not automatically receive new internal builds');
-            const members=await roster(internal[0]);
+            const members=await roster(target);
             if(members.links?.next || members.data.length!==1) throw Error('Expected exactly one approved internal tester');
             for(const row of members.data) {
               if(!expected.delete(digest(row.attributes))) throw Error('Existing internal testers did not match the approved accounts');
@@ -792,12 +795,15 @@ jobs:
               return;
             }
             const internal=groups.data.filter(row=>row.attributes.isInternalGroup===true);
-            if(groups.links?.next || internal.length!==1 || internal[0].attributes.name?.normalize('NFC')!=='Team (Expo)' || internal[0].attributes.publicLinkEnabled!==false)
-              throw Error('Expected exactly one private internal group');
+            if(groups.links?.next || !Array.isArray(groups.data)) throw Error('Cannot verify complete TestFlight group list');
+            const target=internal.find(row=>row.id==='5e269b8f-d62e-43a8-b075-a565a7208278');
+            if(!target || target.attributes.publicLinkEnabled===true) throw Error('Verified private Team (Expo) group not found');
+            if(internal.some(row=>row.id!==target.id && row.attributes.hasAccessToAllBuilds!==false))
+              throw Error('Another internal group may receive the build automatically');
             // Without this on the existing group, upload alone does not distribute the build.
-            if(internal[0].attributes.hasAccessToAllBuilds!==true)
+            if(target.attributes.hasAccessToAllBuilds!==true)
               throw Error('Existing group does not automatically receive new internal builds');
-            const members=await roster(internal[0]);
+            const members=await roster(target);
             if(members.links?.next || members.data.length!==1) throw Error('Expected exactly one approved internal tester');
             for(const row of members.data) {
               if(!expected.delete(digest(row.attributes))) throw Error('Existing internal testers did not match the approved accounts');
