@@ -130,9 +130,14 @@ jobs:
               return createHash('sha256').update(a.email.trim().toLowerCase()).digest('hex');
             }
             if(distribution==='external-preparation') {
+              // Apple's external testers receive an explicitly assigned build, not every upload.
+              // Some external rows omit hasAccessToAllBuilds. Still fail if an external row
+              // explicitly allows automatic distribution, or if an internal flag is missing.
               if(groups.links?.next || !Array.isArray(groups.data) ||
                  groups.data.some(row=>typeof row.attributes?.isInternalGroup!=='boolean' ||
-                     typeof row.attributes?.hasAccessToAllBuilds!=='boolean'))
+                     (row.attributes.isInternalGroup===true
+                       ? typeof row.attributes.hasAccessToAllBuilds!=='boolean'
+                       : ![undefined,null,false].includes(row.attributes.hasAccessToAllBuilds))))
                 throw Error('Could not verify automatic distribution on all existing beta groups');
               const target=groups.data.filter(row=>['Líderes','Prayer & Fire — Líderes beta'].includes(row.attributes.name?.normalize('NFC')));
               if(target.length!==1 || target[0].attributes.isInternalGroup || target[0].attributes.publicLinkEnabled!==false)
@@ -801,9 +806,14 @@ jobs:
               return createHash('sha256').update(a.email.trim().toLowerCase()).digest('hex');
             }
             if(distribution==='external-preparation') {
+              // Apple's external testers receive an explicitly assigned build, not every upload.
+              // Some external rows omit hasAccessToAllBuilds. Still fail if an external row
+              // explicitly allows automatic distribution, or if an internal flag is missing.
               if(groups.links?.next || !Array.isArray(groups.data) ||
                  groups.data.some(row=>typeof row.attributes?.isInternalGroup!=='boolean' ||
-                     typeof row.attributes?.hasAccessToAllBuilds!=='boolean'))
+                     (row.attributes.isInternalGroup===true
+                       ? typeof row.attributes.hasAccessToAllBuilds!=='boolean'
+                       : ![undefined,null,false].includes(row.attributes.hasAccessToAllBuilds))))
                 throw Error('Could not verify automatic distribution on all existing beta groups');
               const target=groups.data.filter(row=>['Líderes','Prayer & Fire — Líderes beta'].includes(row.attributes.name?.normalize('NFC')));
               if(target.length!==1 || target[0].attributes.isInternalGroup || target[0].attributes.publicLinkEnabled!==false)
