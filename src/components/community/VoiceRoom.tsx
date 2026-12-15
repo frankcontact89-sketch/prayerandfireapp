@@ -2,6 +2,7 @@ import { attachPrayerCapture, prayerCaptureFailure } from "./prayerCaptureSender
 import { createPrayerPeerRecovery } from "./prayerPeerRecovery";
 import { audioTransportStats, iceExpiryMs, localAudioDescription, usableTurnServers, type PrayerIceCredentials } from "./prayerAudioTransport";
 import { GENERAL_PRAYER_ROOM_ID } from "./generalPrayerRoom";
+import { decodePrayerReaction, localizedReaction, prayerReactionText, PRAYER_EMOJIS, PRAYER_PHRASES, type PrayerReaction } from "./prayerReactions";
 import DirectMessages from "./DirectMessages";
 import { createPortal } from "react-dom";
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
@@ -17,8 +18,6 @@ type Signal = { from: string; to: string } & (
   { kind: "ice"; data: RTCIceCandidateInit }
 );
 type Participant = { id: string; name: string; hand?: boolean; muted?: boolean };
-const EXTRA_REACTIONS = ["🫶", "🙇", "😇", "🥹", "🕯️", "📖", "🌍", "🌿", "☀️", "🎶", "💛", "💙"];
-const REACTIONS = ["🙏", "❤️", "🔥", "👏", "🙌", "👍", "😂", "😊", "😮", "😢", "🕊️", "🎉", "😍", "💪", "🤝", "✨", "💯", "👋"];
 
 const RTC_CONFIG: RTCConfiguration = {
   iceServers: [{ urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] }],
@@ -49,11 +48,10 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [profiles, setProfiles] = useState<Record<string, { avatar_url: string | null; username: string | null }>>({});
-  const [reactions, setReactions] = useState<Record<string, string>>({});
+  const [reactions, setReactions] = useState<Record<string, PrayerReaction>>({});
   const [speaking, setSpeaking] = useState<Set<string>>(new Set());
   const iceCredentials = useRef<{ generation: number; expiresAt: number; servers: RTCIceServer[] }>();
   const iceRequest = useRef<{ generation: number; promise: Promise<RTCIceServer[]> }>();
-  const [extraReactions, setExtraReactions] = useState(false);
   const [selectedPerson, setSelectedPerson] = useState<string>();
   const [authority, setAuthority] = useState({ admin: false, moderator: false });
   const [moderationStatus, setModerationStatus] = useState<"saving" | "saved" | "error" | "confirm">();
@@ -123,12 +121,12 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
     name: userName, hand: handRef.current, muted: mutedRef.current, startedAt: joinedAt.current,
   }), [userName]);
 
-  const showReaction = useCallback((id: string, emoji: string) => {
+  const showReaction = useCallback((id: string, reaction: PrayerReaction) => {
     const now = Date.now();
     if (now - (reactionSentAt.current.get(id) ?? 0) < 750) return;
     reactionSentAt.current.set(id, now);
     clearTimeout(reactionTimers.current.get(id));
-    setReactions(current => ({ ...current, [id]: emoji }));
+    setReactions(current => ({ ...current, [id]: reaction }));
     reactionTimers.current.set(id, setTimeout(() => {
       reactionTimers.current.delete(id);
       setReactions(current => {
@@ -136,7 +134,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
         delete next[id];
         return next;
       });
-    }, 3000));
+    }, "phrase" in reaction ? 4000 : 3000));
   }, []);
 
   const analyseAudio = useCallback((id: string, media: MediaStream) => {
@@ -583,8 +581,11 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
         });
         channel.current = ch;
         ch.on("broadcast", { event: "reaction" }, ({ payload }) => {
-          if (!cancelled && generation.current === thisGeneration && knownParticipants.current.has(payload?.from) && (REACTIONS.includes(payload?.emoji) || EXTRA_REACTIONS.includes(payload?.emoji))) {
-            showReaction(payload.from, payload.emoji);
+          if (cancelled || generation.current !== thisGeneration) return;
+          const reaction = decodePrayerReaction(payload);
+          if (reaction && knownParticipants.current.has(reaction.from) && !blockedUsersRef.current.has(reaction.from)) {
+            const { from, ...choice } = reaction;
+            showReaction(from, choice);
           }
         });
         const earlySignals = new Map<string, { received: number; signals: Signal[] }>();
@@ -999,6 +1000,15 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
   const activeTone = "bg-[#5C061F] text-white ring-[#B7893E]";
   const handTone = "bg-[#E5BB70] text-[#361321] ring-[#98702D]";
   const closeMenu = () => setMenu(null);
+  const sendReaction = (reaction: PrayerReaction) => {
+    closeMenu();
+    const active = channel.current;
+    if (!connected || active?.state !== "joined" ||
+        Date.now() - (reactionSentAt.current.get(userId) ?? 0) < 750) return;
+    showReaction(userId, reaction);
+    void active.send({ type: "broadcast", event: "reaction", payload: { from: userId, ...reaction } }).catch(() => {});
+  };
+  const reactionsLabel = t("Reactions", "Reacciones", "Reações");
   const selectRoute = async (route: string) => {
     try {
       await prayerAudioRoute.select({ route });
@@ -1097,8 +1107,9 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
               const profile = profiles[person.id];
               const displayName = profile?.username || person.name;
               const avatar = profile?.avatar_url || (local ? userAvatar : null);
+              const reaction = reactions[person.id];
               const talking = !isMuted && !blockedUsers.has(person.id) && speaking.has(person.id);
-              return <div key={person.id} className={`flex min-w-0 flex-col items-center gap-2 px-1 ${participants.length === 1 ? "basis-full" : "basis-1/3"}`}>
+              return <div key={person.id} className={`relative flex min-w-0 flex-col items-center gap-2 px-1 ${participants.length === 1 ? "basis-full" : "basis-1/3"}`}>
                 <button type="button" disabled={local || import.meta.env.VITE_PF_PRAYERS_INTERNAL === "1"} aria-label={displayName} onClick={() => { setSelectedPerson(person.id); setProfileOpen(false); setContactError(false); setModerationStatus(undefined); }}
                   className={`relative grid place-items-center rounded-full bg-[#5C061F] font-semibold text-[#FFE6B2] size-[clamp(3.75rem,22vw,6rem)] text-xl sm:text-2xl ${talking ? "ring-2 ring-[#BB8A3E] ring-offset-2 ring-offset-background" : ""}`}>
                   {talking && <span aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-full ring-2 ring-[#C39143] motion-safe:animate-ping" />}
@@ -1109,8 +1120,10 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
                     {isMuted ? <MicOff size={13} aria-label={t("Muted", "Silenciado", "Silenciado")} /> : <Mic size={13} aria-label={t("Microphone on", "Micrófono activo", "Microfone ativo")} />}
                   </span>
                   {(local ? hand : person.hand) && <Hand size={15} aria-label={labels.raised} className="absolute -left-2 -top-1 rounded bg-background text-[#A8782D]" />}
-                  {reactions[person.id] && <span key={reactions[person.id]} className="absolute -right-3 -top-2 z-[1] rounded-full bg-background px-1 text-lg shadow motion-safe:animate-in motion-safe:fade-in" role="status">{reactions[person.id]}</span>}
                 </button>
+                {reaction && <span role="status" className={`pointer-events-none absolute left-1/2 top-0 z-10 max-w-[min(8rem,30vw)] -translate-x-1/2 -translate-y-2/3 rounded-xl border border-[#B7893E] bg-card px-2 py-0.5 text-center font-semibold leading-tight text-card-foreground shadow-sm motion-safe:animate-in motion-safe:fade-in ${"phrase" in reaction ? "w-max text-xs" : "text-lg"}`}>
+                  {prayerReactionText(reaction, language)}
+                </span>}
                 <span className="relative flex h-4 w-full justify-center">
                   {talking && <AudioLines size={16} aria-hidden="true" className="text-[#A8782D] dark:text-[#E5BB70] motion-safe:animate-pulse" />}
                 </span>
@@ -1179,17 +1192,18 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
         />}
         <footer className="relative mx-auto flex w-full max-w-[360px] shrink-0 items-center justify-between gap-1 rounded-full bg-secondary px-2 py-2 shadow-md sm:px-3"
           onClick={event => event.stopPropagation()}>
-          {menu === "reactions" && <div className="absolute bottom-full left-1/2 z-10 mb-2 grid w-full -translate-x-1/2 grid-cols-6 gap-0.5 rounded-2xl border border-border bg-popover p-1.5 shadow-lg">
-            {(extraReactions ? EXTRA_REACTIONS : REACTIONS).map(emoji => <button type="button" key={emoji} className="grid min-h-11 min-w-0 place-items-center rounded-lg text-lg hover:bg-accent focus-visible:ring-2 focus-visible:ring-primary"
-              onClick={() => {
-                closeMenu();
-                if (!connected || Date.now() - (reactionSentAt.current.get(userId) ?? 0) < 750) return;
-                showReaction(userId, emoji);
-                void channel.current?.send({ type: "broadcast", event: "reaction", payload: { from: userId, emoji } });
-              }}>{emoji}</button>)}
-            <button type="button" className="col-span-6 min-h-11 rounded-lg text-sm text-popover-foreground hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground" onClick={() => setExtraReactions(value => !value)}>
-              {extraReactions ? t("Back", "Volver", "Voltar") : t("More emojis", "Más emojis", "Mais emojis")}
-            </button>
+          {menu === "reactions" && <div role="group" aria-label={reactionsLabel}
+            className="absolute bottom-full left-1/2 z-10 mb-2 w-full max-h-[min(42dvh,18rem)] -translate-x-1/2 overflow-y-auto rounded-2xl border border-[#B7893E]/60 bg-popover p-2 text-popover-foreground shadow-lg">
+            <div className="grid grid-cols-6 gap-0.5">
+              {PRAYER_EMOJIS.map(emoji => <button type="button" key={emoji.value} aria-label={localizedReaction(emoji, language)}
+                className="grid min-h-11 min-w-0 place-items-center rounded-lg text-xl hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                onClick={() => sendReaction({ emoji: emoji.value })}>{emoji.value}</button>)}
+            </div>
+            <div className="mt-1 grid grid-cols-2 gap-1.5 border-t border-border pt-2">
+              {PRAYER_PHRASES.map(phrase => <button type="button" key={phrase.value}
+                className="min-h-11 min-w-0 rounded-xl border border-[#B7893E]/45 bg-secondary px-2 py-1 text-xs font-semibold leading-tight text-secondary-foreground hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                onClick={() => sendReaction({ phrase: phrase.value })}>{localizedReaction(phrase, language)}</button>)}
+            </div>
           </div>}
           {menu === "route" && <div className="absolute bottom-full left-1/2 z-10 mb-2 w-60 -translate-x-1/2 rounded-2xl border border-border bg-popover p-2 text-sm text-popover-foreground shadow-lg">
             <p className="px-2 py-1 font-semibold">{t("Audio output", "Salida de audio", "Saída de áudio")}</p>
@@ -1214,7 +1228,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
             {routeError && <p role="alert" className="px-2 text-destructive">{t("Audio output unavailable", "Salida de audio no disponible", "Saída de áudio indisponível")}</p>}
           </div>}
           <button type="button" className={control(menu === "reactions" ? activeTone : undefined)} disabled={!connected} aria-expanded={menu === "reactions"}
-            aria-label={t("Reactions", "Reacciones", "Reações")} onClick={() => setMenu(current => current === "reactions" ? null : "reactions")}><Smile size={20} aria-hidden="true" /></button>
+            aria-label={reactionsLabel} onClick={() => setMenu(current => current === "reactions" ? null : "reactions")}><Smile size={20} aria-hidden="true" /></button>
           <button type="button" className={control(routes?.selected === "speaker" || menu === "route" ? activeTone : undefined)} disabled={!connected || !nativePrayerAudio}
             aria-expanded={menu === "route"} aria-label={t("Audio output", "Salida de audio", "Saída de áudio")}
             onClick={() => { refreshRoutes(); setMenu(current => current === "route" ? null : "route"); }}><Volume2 size={19} /></button>

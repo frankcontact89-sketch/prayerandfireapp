@@ -28,6 +28,17 @@ test("controlled build signs in only the owner; exact private room survives lang
     const page = await browser.newPage({ serviceWorkers: "block", viewport: { width: 390, height: 844 } });
     const calls = { auth: 0, joins: 0, leaves: 0, rooms: 0, unexpected: [] };
     const debug = [];
+    const sentReactions = [];
+    let roomSocket;
+    await page.addInitScript(() => {
+      window.fixtureMicrophoneRequests = 0;
+      Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+        configurable: true, value: () => {
+          window.fixtureMicrophoneRequests++;
+          return Promise.reject(new Error("Microphone must stay off while reacting"));
+        },
+      });
+    });
     page.on("pageerror", e => debug.push(e.message));
     page.on("console", m => { if (m.type() === "error" || m.type() === "warning") debug.push(m.text()); });
     let invalidRoster = false;
@@ -37,8 +48,13 @@ test("controlled build signs in only the owner; exact private room survives lang
         if (typeof message !== "string") return;
         const raw = JSON.parse(message);
         const array = Array.isArray(raw);
-        const [joinRef, ref, topic, event] = array ? raw : [raw.join_ref, raw.ref, raw.topic, raw.event];
-        if (event === "phx_join") { assert.equal(topic, "realtime:voice-room:" + fixture.room); calls.joins++; }
+        const [joinRef, ref, topic, event, data] = array ? raw : [raw.join_ref, raw.ref, raw.topic, raw.event, raw.payload];
+        if (event === "phx_join") {
+          assert.equal(topic, "realtime:voice-room:" + fixture.room);
+          calls.joins++;
+          roomSocket = (kind, body) => socket.send(JSON.stringify(array ? [ref, null, topic, kind, body] : { join_ref: ref, ref: null, topic, event: kind, payload: body }));
+        }
+        if (event === "broadcast" && data?.event === "reaction") sentReactions.push(data.payload);
         if (event === "phx_leave") calls.leaves++;
         if (!ref) return;
         const payload = { status: "ok", response: {} };
@@ -124,23 +140,47 @@ test("controlled build signs in only the owner; exact private room survives lang
     await button("Open without notifying").click();
     await shown(button("Minimize call"));
     await shown(page.getByText("Prayer in progress", { exact: true }));
-    await button("Reactions").click();
-    const more = button("More emojis");
-    await more.hover();
-    await page.waitForFunction(() => [...document.querySelectorAll("button")].some(el =>
-      el.textContent.trim() === "More emojis" && el.matches(":hover")));
-    await assertReadable(more);
-    await more.click();
-    await shown(button("Back"));
-    await button("Minimize call").click();
-    for (const [label, lang, back] of [
-      ["Interface language", "es", "Volver a la llamada"],
-      ["Idioma de la interfaz", "pt", "Voltar à chamada"],
-      ["Idioma da interface", "en", "Return to call"],
-    ]) {
-      await page.getByLabel(label).selectOption(lang);
-      await shown(button(back));
+    for (const mode of ["dark", "light"]) {
+      await page.emulateMedia({ colorScheme: mode });
+      await page.waitForFunction(mode => document.documentElement.classList.contains(mode), mode);
+      await button("Reactions").click();
+      const panel = page.getByRole("group", { name: "Reactions", exact: true });
+      assert.equal(await panel.getByRole("button").count(), 12);
+      assert.equal(await panel.getByRole("textbox").count(), 0);
+      assert.equal(await panel.getByText("More emojis", { exact: true }).count(), 0);
+      const amen = panel.getByRole("button", { name: "Amen", exact: true });
+      await amen.hover();
+      await assertReadable(amen);
+      await button("Reactions").click();
     }
+    roomSocket("presence_state", { [fixture.guest]: { metas: [{ name: "Fixture guest", muted: true, phx_ref: "guest" }] } });
+    await shown(page.getByText(/2 participants/));
+    roomSocket("broadcast", { event: "reaction", payload: { from: "third", phrase: "holy" } });
+    roomSocket("broadcast", { event: "reaction", payload: { from: fixture.guest, phrase: "glory" } });
+    await shown(page.getByRole("status").filter({ hasText: "Glory to God" }));
+    assert.equal(await page.getByRole("status").filter({ hasText: "Holy, Holy, Holy" }).count(), 0);
+
+    await button("Minimize call").click();
+    await page.getByLabel("Interface language").selectOption("es");
+    await button("Volver a la llamada").click();
+    await shown(page.getByRole("status").filter({ hasText: "Gloria a Dios" }));
+    await button("Reacciones").click();
+    const es = page.getByRole("group", { name: "Reacciones", exact: true });
+    assert.equal(await es.getByRole("button").count(), 12);
+    assert.equal(await es.getByText("Más emojis", { exact: true }).count(), 0);
+    await es.getByRole("button", { name: "Amén", exact: true }).click();
+    await shown(page.getByRole("status").filter({ hasText: /^Amén$/ }));
+    assert.deepEqual(sentReactions, [{ from: fixture.owner, phrase: "amen" }]);
+    assert.equal(await page.evaluate(() => window.fixtureMicrophoneRequests), 0);
+    await page.getByRole("status").filter({ hasText: /^Amén$/ }).waitFor({ state: "hidden", timeout: 5500 });
+    await button("Minimizar llamada").click();
+    await page.getByLabel("Idioma de la interfaz").selectOption("pt");
+    await button("Voltar à chamada").click();
+    roomSocket("broadcast", { event: "reaction", payload: { from: fixture.guest, phrase: "faithful" } });
+    await shown(page.getByRole("status").filter({ hasText: "Deus é fiel" }));
+    await button("Minimizar chamada").click();
+    await page.getByLabel("Idioma da interface").selectOption("en");
+    await shown(button("Return to call"));
     assert.equal(calls.joins, 1);
     assert.equal(calls.leaves, 0);
     await button("Leave call for me").click();
