@@ -1,0 +1,22 @@
+.pf-prayer-float {
+  position: absolute;
+  bottom: .5rem;
+  left: var(--pf-float-left, 1rem);
+  font-size: 1.45rem;
+  line-height: 1;
+  opacity: 0;
+  animation: pf-prayer-float-rise 2.6s cubic-bezier(.17, .54, .35, 1) both;
+}
+@keyframes pf-prayer-float-rise {
+  0% { transform: translate3d(0, 0, 0) scale(.82); opacity: 0; }
+  12% { opacity: .91; }
+  71% { opacity: .8; }
+  100% { transform: translate3d(var(--pf-float-drift, 0px), max(-45dvh, -19rem), 0) scale(1.12); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pf-prayer-float { animation: pf-prayer-float-fade .6s ease-out both; }
+  @keyframes pf-prayer-float-fade {
+    0%, 100% { opacity: 0; }
+    36% { opacity: .85; }
+  }
+}

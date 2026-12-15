@@ -145,7 +145,10 @@ test("controlled build signs in only the owner; exact private room survives lang
       await page.waitForFunction(mode => document.documentElement.classList.contains(mode), mode);
       await button("Reactions").click();
       const panel = page.getByRole("group", { name: "Reactions", exact: true });
-      assert.equal(await panel.getByRole("button").count(), 12);
+      assert.equal(await panel.getByRole("button").count(), 26);
+      assert.equal(await panel.getByRole("group", { name: "Personal reactions", exact: true }).getByRole("button").count(), 18);
+      assert.equal(await panel.getByRole("group", { name: "Christian expressions", exact: true }).getByRole("button").count(), 6);
+      assert.equal(await panel.getByRole("group", { name: "Live floating reactions", exact: true }).getByRole("button").count(), 2);
       assert.equal(await panel.getByRole("textbox").count(), 0);
       assert.equal(await panel.getByText("More emojis", { exact: true }).count(), 0);
       const amen = panel.getByRole("button", { name: "Amen", exact: true });
@@ -166,11 +169,33 @@ test("controlled build signs in only the owner; exact private room survives lang
     await shown(page.getByRole("status").filter({ hasText: "Gloria a Dios" }));
     await button("Reacciones").click();
     const es = page.getByRole("group", { name: "Reacciones", exact: true });
-    assert.equal(await es.getByRole("button").count(), 12);
+    assert.equal(await es.getByRole("button").count(), 26);
     assert.equal(await es.getByText("Más emojis", { exact: true }).count(), 0);
     await es.getByRole("button", { name: "Amén", exact: true }).click();
     await shown(page.getByRole("status").filter({ hasText: /^Amén$/ }));
     assert.deepEqual(sentReactions, [{ from: fixture.owner, phrase: "amen" }]);
+    await button("Reacciones").click();
+    const live = es.getByRole("group", { name: "Reacciones flotantes en vivo", exact: true });
+    const fire = live.getByRole("button", { name: "Enviar fuego flotante", exact: true });
+    const heart = live.getByRole("button", { name: "Enviar corazón flotante", exact: true });
+    await fire.scrollIntoViewIfNeeded();
+    await assertReadable(fire);
+    await fire.dblclick();
+    await heart.click();
+    await shown(live);
+    assert.deepEqual(sentReactions.slice(1), [
+      { from: fixture.owner, float: "🔥" }, { from: fixture.owner, float: "🔥" }, { from: fixture.owner, float: "❤️" },
+    ]);
+    roomSocket("broadcast", { event: "reaction", payload: { from: fixture.guest, float: "❤️" } });
+    await page.waitForFunction(() => document.querySelectorAll(".pf-prayer-float").length >= 4);
+    await page.waitForFunction(() => [...document.querySelectorAll(".pf-prayer-float")].some(node =>
+      new DOMMatrixReadOnly(getComputedStyle(node).transform).m42 < -10));
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    roomSocket("broadcast", { event: "reaction", payload: { from: fixture.guest, float: "🔥" } });
+    await page.waitForFunction(() => [...document.querySelectorAll(".pf-prayer-float")].some(node =>
+      getComputedStyle(node).animationName === "pf-prayer-float-fade"));
+    await page.waitForFunction(() => document.querySelectorAll(".pf-prayer-float").length === 0);
+    await button("Reacciones").click();
     assert.equal(await page.evaluate(() => window.fixtureMicrophoneRequests), 0);
     await page.getByRole("status").filter({ hasText: /^Amén$/ }).waitFor({ state: "hidden", timeout: 5500 });
     await button("Minimizar llamada").click();

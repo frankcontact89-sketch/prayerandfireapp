@@ -2,10 +2,11 @@ import { attachPrayerCapture, prayerCaptureFailure } from "./prayerCaptureSender
 import { createPrayerPeerRecovery } from "./prayerPeerRecovery";
 import { audioTransportStats, iceExpiryMs, localAudioDescription, usableTurnServers, type PrayerIceCredentials } from "./prayerAudioTransport";
 import { GENERAL_PRAYER_ROOM_ID } from "./generalPrayerRoom";
-import { decodePrayerReaction, localizedReaction, prayerReactionText, PRAYER_EMOJIS, PRAYER_PHRASES, type PrayerReaction } from "./prayerReactions";
+import { createPrayerFloatLimiter, MAX_VISIBLE_PRAYER_FLOATS, PRAYER_FLOATS, type PrayerFloat, decodePrayerReaction, localizedReaction, prayerReactionText, PRAYER_EMOJIS, PRAYER_PHRASES, type PrayerReaction } from "./prayerReactions";
 import DirectMessages from "./DirectMessages";
+import "./prayerFloatingReactions.css";
 import { createPortal } from "react-dom";
-import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type MutableRefObject } from "react";
 import { Mic, MicOff, Hand, Smile, ChevronDown, Users, Volume2, AudioLines, Phone, Smartphone, Bluetooth, Headphones, Check, Settings2 } from "lucide-react";
 import { nativePrayerAudio, prayerAudioRoute } from "./prayerAudioRoute";
 import { supabase } from "@/integrations/supabase/client";
@@ -49,6 +50,12 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
   const [attempt, setAttempt] = useState(0);
   const [profiles, setProfiles] = useState<Record<string, { avatar_url: string | null; username: string | null }>>({});
   const [reactions, setReactions] = useState<Record<string, PrayerReaction>>({});
+  const [floatingReactions, setFloatingReactions] = useState<Array<{ id: number; emoji: PrayerFloat }>>([]);
+  const floatingSequence = useRef(0);
+  const floatingLimiter = useRef(createPrayerFloatLimiter());
+  const minimizedRef = useRef(minimized);
+  minimizedRef.current = minimized;
+  useEffect(() => { if (minimized) setFloatingReactions([]); }, [minimized]);
   const [speaking, setSpeaking] = useState<Set<string>>(new Set());
   const iceCredentials = useRef<{ generation: number; expiresAt: number; servers: RTCIceServer[] }>();
   const iceRequest = useRef<{ generation: number; promise: Promise<RTCIceServer[]> }>();
@@ -137,6 +144,13 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
     }, "phrase" in reaction ? 4000 : 3000));
   }, []);
 
+  const showFloatingReaction = useCallback((sender: string, emoji: PrayerFloat) => {
+    if (minimizedRef.current || !floatingLimiter.current.accept(sender, performance.now())) return false;
+    const id = ++floatingSequence.current;
+    setFloatingReactions(current => [...current.slice(-(MAX_VISIBLE_PRAYER_FLOATS - 1)), { id, emoji }]);
+    return true;
+  }, []);
+
   const analyseAudio = useCallback((id: string, media: MediaStream) => {
     const context = audioContext.current;
     if (!context || !media.getAudioTracks().length) return;
@@ -206,6 +220,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
     analysers.current.get(id)?.source.disconnect();
     analysers.current.delete(id);
     reactionSentAt.current.delete(id);
+    floatingLimiter.current.remove(id);
     peers.current.get(id)?.close(); peers.current.delete(id);
     const node = audioNodes.current.get(id);
     if (node) { node.pause(); node.srcObject = null; node.remove(); }
@@ -585,7 +600,8 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
           const reaction = decodePrayerReaction(payload);
           if (reaction && knownParticipants.current.has(reaction.from) && !blockedUsersRef.current.has(reaction.from)) {
             const { from, ...choice } = reaction;
-            showReaction(from, choice);
+            if ("float" in choice) showFloatingReaction(from, choice.float);
+            else showReaction(from, choice);
           }
         });
         const earlySignals = new Map<string, { received: number; signals: Signal[] }>();
@@ -764,12 +780,14 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
       for (const timer of roomReactionTimers.values()) clearTimeout(timer);
       roomReactionTimers.clear();
       setReactions({});
+      floatingLimiter.current.clear();
+      setFloatingReactions([]);
       roomAnalysers.clear();
       if (audioContext.current) void audioContext.current.close().catch(() => {});
       audioContext.current = null;
       connecting.current = false;
     };
-  }, [groupId, userId, userName, notifyOnStart, inviteUserIds, inviteGroupIds, getPeer, getIceServers, flushIce, send, disposePeer, attempt, channelClosed, analyseAudio, showReaction, publishPresence, setPeerState, stopCapture, attachCaptureToPeer]);
+  }, [groupId, userId, userName, notifyOnStart, inviteUserIds, inviteGroupIds, getPeer, getIceServers, flushIce, send, disposePeer, attempt, channelClosed, analyseAudio, showReaction, showFloatingReaction, publishPresence, setPeerState, stopCapture, attachCaptureToPeer]);
 
   const [handUpdating, setHandUpdating] = useState(false);
   const [handError, setHandError] = useState(false);
@@ -1008,6 +1026,11 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
     showReaction(userId, reaction);
     void active.send({ type: "broadcast", event: "reaction", payload: { from: userId, ...reaction } }).catch(() => {});
   };
+  const sendFloatingReaction = (emoji: PrayerFloat) => {
+    const active = channel.current;
+    if (!connected || active?.state !== "joined" || !showFloatingReaction(userId, emoji)) return;
+    void active.send({ type: "broadcast", event: "reaction", payload: { from: userId, float: emoji } }).catch(() => {});
+  };
   const reactionsLabel = t("Reactions", "Reacciones", "Reações");
   const selectRoute = async (route: string) => {
     try {
@@ -1190,19 +1213,40 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
           name={profiles[directPerson]?.username || participants.find(person => person.id === directPerson)?.name || labels.participants}
           language={language} onClose={() => setDirectPerson(undefined)}
         />}
+        {floatingReactions.length > 0 && <div aria-hidden="true" className="pointer-events-none absolute bottom-20 right-1 top-20 z-[1] w-[4.5rem] overflow-hidden">
+          {floatingReactions.map(({ id, emoji }) => <span key={id} className="pf-prayer-float"
+            style={{ "--pf-float-left": `${9 + id % 4 * 11}px`, "--pf-float-drift": `${(id % 5 - 2) * 6}px` } as CSSProperties}
+            onAnimationEnd={() => setFloatingReactions(current => current.filter(reaction => reaction.id !== id))}>{emoji}</span>)}
+        </div>}
         <footer className="relative mx-auto flex w-full max-w-[360px] shrink-0 items-center justify-between gap-1 rounded-full bg-secondary px-2 py-2 shadow-md sm:px-3"
           onClick={event => event.stopPropagation()}>
           {menu === "reactions" && <div role="group" aria-label={reactionsLabel}
-            className="absolute bottom-full left-1/2 z-10 mb-2 w-full max-h-[min(42dvh,18rem)] -translate-x-1/2 overflow-y-auto rounded-2xl border border-[#B7893E]/60 bg-popover p-2 text-popover-foreground shadow-lg">
-            <div className="grid grid-cols-6 gap-0.5">
-              {PRAYER_EMOJIS.map(emoji => <button type="button" key={emoji.value} aria-label={localizedReaction(emoji, language)}
-                className="grid min-h-11 min-w-0 place-items-center rounded-lg text-xl hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                onClick={() => sendReaction({ emoji: emoji.value })}>{emoji.value}</button>)}
+            className="absolute bottom-full left-1/2 z-10 mb-2 w-full max-h-[min(52dvh,26rem)] -translate-x-1/2 overflow-y-auto rounded-2xl border border-[#B7893E]/60 bg-popover p-2.5 text-popover-foreground shadow-lg">
+            <div role="group" aria-labelledby="pf-personal-reactions">
+              <p id="pf-personal-reactions" className="mb-1 px-1 text-xs font-semibold">{t("Personal reactions", "Reacciones personales", "Reações pessoais")}</p>
+              <div className="grid grid-cols-6 gap-0.5">
+                {PRAYER_EMOJIS.map(emoji => <button type="button" key={emoji.value} aria-label={localizedReaction(emoji, language)}
+                  className="grid min-h-11 min-w-0 place-items-center rounded-lg text-xl hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  onClick={() => sendReaction({ emoji: emoji.value })}>{emoji.value}</button>)}
+              </div>
             </div>
-            <div className="mt-1 grid grid-cols-2 gap-1.5 border-t border-border pt-2">
-              {PRAYER_PHRASES.map(phrase => <button type="button" key={phrase.value}
-                className="min-h-11 min-w-0 rounded-xl border border-[#B7893E]/45 bg-secondary px-2 py-1 text-xs font-semibold leading-tight text-secondary-foreground hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                onClick={() => sendReaction({ phrase: phrase.value })}>{localizedReaction(phrase, language)}</button>)}
+            <div role="group" aria-labelledby="pf-christian-expressions" className="mt-1.5 border-t border-border pt-2">
+              <p id="pf-christian-expressions" className="mb-1.5 px-1 text-xs font-semibold">{t("Christian expressions", "Expresiones cristianas", "Expressões cristãs")}</p>
+              <div className="grid grid-cols-2 gap-1.5">
+                {PRAYER_PHRASES.map(phrase => <button type="button" key={phrase.value}
+                  className="min-h-11 min-w-0 rounded-xl border border-[#B7893E]/45 bg-secondary px-2 py-1 text-xs font-semibold leading-tight text-secondary-foreground hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  onClick={() => sendReaction({ phrase: phrase.value })}>{localizedReaction(phrase, language)}</button>)}
+              </div>
+            </div>
+            <div role="group" aria-labelledby="pf-floating-reactions" className="mt-2 border-t border-border pt-2">
+              <p id="pf-floating-reactions" className="mb-1.5 px-1 text-xs font-semibold">{t("Live floating reactions", "Reacciones flotantes en vivo", "Reações flutuantes ao vivo")}</p>
+              <div className="grid grid-cols-2 gap-2">
+                {PRAYER_FLOATS.map(emoji => <button type="button" key={emoji}
+                  aria-label={emoji === "🔥" ? t("Send floating fire", "Enviar fuego flotante", "Enviar fogo flutuante")
+                    : t("Send floating heart", "Enviar corazón flotante", "Enviar coração flutuante")}
+                  className="min-h-11 touch-manipulation rounded-full border border-[#E5BB70]/75 bg-[#5C061F] text-xl text-white hover:bg-[#3B071A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  onClick={() => sendFloatingReaction(emoji)}>{emoji}</button>)}
+              </div>
             </div>
           </div>}
           {menu === "route" && <div className="absolute bottom-full left-1/2 z-10 mb-2 w-60 -translate-x-1/2 rounded-2xl border border-border bg-popover p-2 text-sm text-popover-foreground shadow-lg">
