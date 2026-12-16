@@ -8,7 +8,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright-core")
 const base = process.env.PF_TEST_URL || "http://127.0.0.1:4177";
 assert.equal(new URL(base).hostname, "127.0.0.1");
 
-for (const scenario of ["audio error and recovery", "audio API missing", "Bible favorites"]) test(scenario, async () => {
+for (const scenario of ["audio error and recovery", "audio API missing", "audio follows Bible translation", "Bible favorites"]) test(scenario, async () => {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || "/usr/bin/chromium", args: ["--no-sandbox"] });
   try {
     const page = await browser.newPage({ viewport: { width: 320, height: 667 }, locale: "pt-BR", timezoneId: "America/New_York", serviceWorkers: "block" });
@@ -52,9 +52,13 @@ for (const scenario of ["audio error and recovery", "audio API missing", "Bible 
         return;
       }
       const requests = [];
-      window.fixtureSpeech = { requests, fail: true };
+      window.fixtureSpeech = {
+        requests,
+        fail: scenario !== "audio follows Bible translation",
+        voices: [{ name: "Samantha", lang: "en-US" }],
+      };
       Object.defineProperty(window, "speechSynthesis", { configurable: true, value: {
-        getVoices: () => [],
+        getVoices: () => scenario === "audio follows Bible translation" ? window.fixtureSpeech.voices : [],
         speak: u => {
           requests.push(u);
           if (window.fixtureSpeech.fail) queueMicrotask(() => u.onerror({ error: "voice-unavailable" }));
@@ -70,7 +74,33 @@ for (const scenario of ["audio error and recovery", "audio API missing", "Bible 
     await shown(button("Holy Bible"));
     await button("Holy Bible").click();
     await shown(page.getByRole("heading", { name: "Génesis 2", exact: true }));
-    if (scenario.startsWith("audio")) {
+    if (scenario === "audio follows Bible translation") {
+      const play = async () => {
+        await button("Menu").click();
+        await button("Audio Bible").click();
+        await button("Play Current Chapter").click();
+        await shown(button("Stop Audio"));
+        return page.evaluate(() => {
+          const u = window.fixtureSpeech.requests.at(-1);
+          return [u.lang, u.voice?.name ?? null];
+        });
+      };
+      const reading = await play();
+      assert.deepEqual(reading, ["es-ES", null], "an English voice must not override the Spanish utterance");
+      await button("Stop Audio").click();
+      await page.mouse.click(8, 8); // Dismiss the reading settings sheet.
+      await page.getByRole("heading", { name: "Reading Settings", exact: true }).waitFor({ state: "hidden" });
+      await button("Menu").click();
+      await button("Bible Translation · RVR").click();
+      await button("Português | Almeida").click();
+      await shown(page.getByRole("heading", { name: "Gênesis 2", exact: true }));
+      await page.evaluate(() => window.fixtureSpeech.voices.push(
+        { name: "Joana", lang: "pt-PT" },
+        { name: "Francisca", lang: "pt-BR" },
+      ));
+      assert.deepEqual(await play(), ["pt-BR", "Francisca"], "prefer the matching regional voice regardless of load order");
+      assert.equal(await page.locator("html").getAttribute("lang"), "en");
+    } else if (scenario.startsWith("audio")) {
       await button("Menu").click();
       await button("Audio Bible").click();
       await button("Play Current Chapter").click();

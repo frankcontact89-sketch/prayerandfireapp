@@ -94,11 +94,15 @@ function voiceGenderScore(name: string, hints: string[]): boolean {
 function pickVoice(lang: string): SpeechSynthesisVoice | null {
   const synth = window.speechSynthesis;
   if (!synth) return null;
-  const all = synth.getVoices();
-  if (!all.length) return null;
-  const langPrefix = lang.split("-")[0];
-  const matches = all.filter((v) => v.lang?.toLowerCase().startsWith(langPrefix));
-  const pool = matches.length ? matches : all;
+  const normalizeLocale = (value: string) => value.trim().replace(/_/g, "-").toLowerCase();
+  const locale = normalizeLocale(lang);
+  const language = locale.split("-")[0];
+  const matches = synth.getVoices().filter((v) => normalizeLocale(v.lang || "").split("-")[0] === language);
+  // Leave the voice unset if no installed voice matches. The speech engine
+  // can resolve utterance.lang without being forced to use another language.
+  if (!matches.length) return null;
+  const regional = matches.filter((v) => normalizeLocale(v.lang) === locale);
+  const pool = regional.length ? regional : matches;
 
   const preferred = pool.find((v) => voiceGenderScore(v.name, FEMALE_NAME_HINTS));
   if (preferred) return preferred;
