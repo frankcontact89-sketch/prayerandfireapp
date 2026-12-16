@@ -30,6 +30,9 @@ test("changing app language preserves Bible translation and position; daily cont
     const verses = [0,1].map(n => ({ text_en: "Daily EN " + n, ref_en: "Ref " + n, text_es: "Diario ES " + n, ref_es: "Ref " + n, text_pt: "Diário PT " + n, ref_pt: "Ref " + n }));
     await page.routeWebSocket("**/*", socket => socket.close());
     const sideEffects = [];
+    let verseReads = 0, releaseVerse, nextRead;
+    const heldVerse = new Promise(resolve => { releaseVerse = resolve; });
+    const secondRead = new Promise(resolve => { nextRead = resolve; });
     await page.route("**/*", async route => {
       const url = new URL(route.request().url());
       if (url.origin === base) return route.continue();
@@ -38,6 +41,7 @@ test("changing app language preserves Bible translation and position; daily cont
       if(url.pathname.includes("/functions/")||route.request().method()==="POST"&&/voice|prayer|push/.test(key))sideEffects.push(key);
       const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "GET,HEAD,POST,OPTIONS" };
       if (["OPTIONS","HEAD"].includes(route.request().method())) return route.fulfill({ status: 204, headers });
+      if (key === "verses" && ++verseReads === 2) { nextRead(); await heldVerse; }
       let json = key === "user" ? user : key === "profiles" ? [{ id: uid, username: "Reading fixture", avatar_url: null }] : key === "verses" ? verses : [];
       if (Array.isArray(json) && route.request().headers().accept?.includes("vnd.pgrst.object")) json = json[0] ?? null;
       return route.fulfill({ status: 200, headers, json });
@@ -46,6 +50,12 @@ test("changing app language preserves Bible translation and position; daily cont
     const shown = locator => locator.waitFor({ timeout: 7000 }).catch(async error => {
       throw new Error(await page.locator("body").innerText(), { cause: error });
     });
+    const assertPublicMenu = async (closingLabel, expected) => {
+      await button("Menu").click();
+      const drawer = page.locator("aside");
+      assert.deepEqual(await drawer.locator("nav button").allTextContents(), expected);
+      await drawer.getByRole("button", {name: closingLabel, exact: true}).click();
+    };
     const openAndCancelPrayer = async (label, cancel, lang) => {
       assert.equal(await page.locator("html").getAttribute("lang"), lang);
       const cta = button(label);
@@ -64,6 +74,44 @@ test("changing app language preserves Bible translation and position; daily cont
     const dailySlot = Math.floor(Date.parse("2026-12-15T00:00:00Z")/86400000) % 2;
     await page.goto(base);
     await shown(page.getByText('"Daily EN ' + dailySlot + '"', { exact: true }));
+    const firstVerse = page.getByText('"Daily EN ' + dailySlot + '"', { exact:true });
+    const dragHome = () => firstVerse.evaluate(el => {
+      const emit = (type,y,ending = false) => {
+        const t = {clientX: 90, clientY: y};
+        const e = new Event(type, {bubbles:true,cancelable:true});
+        Object.defineProperties(e,{touches:{value:ending?[]:[t]},changedTouches:{value:[t]}});
+        el.dispatchEvent(e);
+      };
+      emit("touchstart",100); emit("touchmove",210); emit("touchend",210,true);
+    });
+    await dragHome();
+    await secondRead;
+    await shown(page.getByRole("status").filter({hasText:"Refreshing…"}));
+    await dragHome();
+    assert.equal(verseReads,2, "a second pull while loading joins the first fetch");
+    assert.equal(await firstVerse.isVisible(),true);
+    releaseVerse();
+    await page.getByRole("status").filter({hasText:"Refreshing…"}).waitFor({state:"hidden",timeout:7000});
+    await assertPublicMenu("Close menu", ["Home","Community","Bible","Christian Library","Share Prayer & Fire","Connect","About","Settings"]);
+    for (const [width,height] of [[320,667],[390,844],[430,932],[844,390]]) {
+      await page.setViewportSize({width,height});
+      const geometry = await page.evaluate(() => {
+        const nav = [...document.querySelectorAll("nav")].find(n => n.querySelectorAll("button").length===4);
+        const last = [...document.querySelectorAll("section")].find(s=>s.textContent.includes("DAILY REFLECTION"));
+        let scroll = last;
+        while (scroll && !/^(auto|scroll)$/.test(getComputedStyle(scroll).overflowY)) scroll = scroll.parentElement;
+        if (!nav || !last || !scroll) throw Error("main layout missing");
+        scroll.scrollTop = scroll.scrollHeight;
+        const r = nav.getBoundingClientRect(), card = last.getBoundingClientRect();
+        const result = {navBottom:r.bottom,navTop:r.top,cardBottom:card.bottom,taps:[...nav.querySelectorAll("button")].map(x=>x.getBoundingClientRect().height)};
+        scroll.scrollTop = 0;
+        return result;
+      });
+      assert.ok(geometry.navBottom <= height+1);
+      assert.ok(geometry.cardBottom <= geometry.navTop+1, "reflection remains scrollable above the navigation");
+      assert.ok(geometry.taps.every(h=>h>=44));
+    }
+    await page.setViewportSize({width:320,height:667});
     const prayerCard = page.locator("section").filter({ has: page.getByText("DAILY PRAYER", { exact: true }) });
     const dailyPrayer = await prayerCard.innerText();
     await openAndCancelPrayer("24-hour Prayer Room","Cancel","en");
@@ -88,6 +136,12 @@ test("changing app language preserves Bible translation and position; daily cont
       await shown(page.getByText(toast,{exact:true}));
       await button(home).click();
       await shown(page.getByText('"' + daily + dailySlot + '"', { exact: true }));
+      await assertPublicMenu(
+        code==="es"?"Cerrar menú":"Fechar menu",
+        code==="es"
+          ? ["Inicio","Comunidad","Biblia","Biblioteca Cristiana","Compartir Prayer & Fire","Conectar","Acerca de","Ajustes"]
+          : ["Início","Comunidade","Bíblia","Biblioteca Cristã","Compartilhar Prayer & Fire","Conectar","Sobre","Ajustes"]
+      );
       await openAndCancelPrayer(cta,"Cancelar",code);
       await button(bible).click();
       await shown(page.getByRole("heading", { name: title, exact: true }));

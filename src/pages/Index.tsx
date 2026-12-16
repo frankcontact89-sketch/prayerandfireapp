@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { useBrandLogo } from "@/hooks/useBrandLogo";
+import { usePullToRefresh } from "@/hooks/usePullToRefresh";
+import { PullRefreshIndicator } from "@/components/PullRefreshIndicator";
 import { Flame, Bell, Quote, Sparkles, HandHeart, BookOpen, User as UserIcon, Menu, Library as LibraryIcon, MessageCircle, ChevronRight } from "lucide-react";
 
 import { SignInScreen } from "@/components/SignInScreen";
@@ -208,25 +210,37 @@ function HomeScreen({ t, language, onOpenPrayerRoom }: { t: (k: any) => string; 
   // list is only a fallback when the table is empty or unreachable (offline).
   const [dbVerses, setDbVerses] = useState<DailyVerseRow[]>([]);
 
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
+  const verseRequest = useRef<{ controller: AbortController; promise: Promise<void> }>();
+  const refreshHome = useCallback(() => {
+    if (verseRequest.current) return verseRequest.current.promise;
+    const controller = new AbortController();
+    const promise = (async () => {
       try {
-        const { data, error } = await supabase
+        const { data, error } = await withAuthDeadline(supabase
           .from("verses")
           .select("text_en,ref_en,text_es,ref_es,text_pt,ref_pt")
           .eq("is_active", true)
-          .order("order_index", { ascending: true });
+          .order("order_index", { ascending: true }).abortSignal(controller.signal));
         if (error) throw error;
-        if (!cancelled && data?.length) setDbVerses(data);
+        if (!controller.signal.aborted) setDbVerses(data ?? []);
       } catch (err) {
-        console.error("Verse of the day could not be loaded", err);
+        if (!controller.signal.aborted) console.error("Verse of the day could not be loaded", err);
+      } finally {
+        controller.abort();
+        if (verseRequest.current?.controller === controller) verseRequest.current = undefined;
       }
     })();
-    return () => {
-      cancelled = true;
-    };
+    verseRequest.current = { controller, promise };
+    return promise;
   }, []);
+  useEffect(() => {
+    void refreshHome();
+    return () => {
+      verseRequest.current?.controller.abort();
+      verseRequest.current = undefined;
+    };
+  }, [refreshHome]);
+  const homePull = usePullToRefresh(refreshHome);
 
   const row = dbVerses.length ? dbVerses[day % dbVerses.length] : undefined;
   const verse = row?.[`text_${safeLang}`] || row?.text_en;
@@ -280,7 +294,8 @@ function HomeScreen({ t, language, onOpenPrayerRoom }: { t: (k: any) => string; 
   const L = labels[safeLang] || labels.en;
 
   return (
-    <div className="relative min-h-full overflow-hidden bg-background text-foreground">
+    <div {...homePull.bind} className="relative min-h-full overflow-hidden bg-background text-foreground">
+      <PullRefreshIndicator refreshing={homePull.refreshing} pull={homePull.pull} />
       <div
         className="absolute inset-0 opacity-[0.035] dark:opacity-[0.09] pointer-events-none"
         style={{ backgroundImage: `url(${realisticFlame})`, backgroundSize: "cover", backgroundPosition: "center" }}
@@ -407,11 +422,11 @@ export default function Index() {
 
   const [loading, setLoading] = useState(true);
   const [authRestoreFailed, setAuthRestoreFailed] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const adminAccess = usePrimaryAdminAccess(user?.id, page === "settings" || page === "admin");
   const [userName] = useState("");
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
-  const [drawerOpen, setDrawerOpen] = useState(false);
   const [pendingBibleRef, setPendingBibleRef] = useState<
     (ParsedRef & { nonce: number }) | null
   >(null);
@@ -609,7 +624,7 @@ export default function Index() {
     <BibleRefProvider openRef={openBibleRef}>
     <div
       style={showLanguages ? { display: "none" } : undefined}
-      className="fixed inset-0 flex h-[100dvh] w-full flex-col overflow-hidden bg-background font-sans"
+      className="fixed inset-0 flex flex-col overflow-hidden bg-background font-sans pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"
     >
       <div
         className="relative z-30 shrink-0 bg-background border-b border-border"

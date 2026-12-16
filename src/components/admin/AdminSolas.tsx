@@ -1,3 +1,4 @@
+import { useAdminRefresh, useRegisterAdminRefresh } from "./adminRefresh";
 import React, { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -17,11 +18,14 @@ export function AdminSolas() {
   const { toast } = useToast();
 
   useEffect(() => { fetchRows(); }, []);
-  const fetchRows = async () => {
-    const { data } = await supabase.from("solas").select("*").order("order_index");
-    setRows(data || []);
+  const { run: readForRefresh, afterWrite } = useAdminRefresh();
+  const loadSnapshot = async () => {
+    const { data, error } = await supabase.from("solas").select("*").order("order_index");
+    if (!error) setRows(data || []);
     setLoading(false);
   };
+  const fetchRows = (afterMutation = false) => (afterMutation ? afterWrite : readForRefresh)(loadSnapshot);
+  useRegisterAdminRefresh(() => fetchRows());
 
   const setField = (id: string, field: string, value: string) => {
     setDrafts((d) => ({ ...d, [id]: { ...d[id], [field]: value } }));
@@ -39,7 +43,7 @@ export function AdminSolas() {
     const { error } = await supabase.from("solas").update(update).eq("id", row.id);
     setSavingId(null);
     if (error) toast({ title: "Error", description: error.message, variant: "destructive" });
-    else { toast({ title: "Saved" }); setDrafts((d) => { const n = { ...d }; delete n[row.id]; return n; }); fetchRows(); }
+    else { toast({ title: "Saved" }); setDrafts((d) => { const n = { ...d }; delete n[row.id]; return n; }); fetchRows(true); }
   };
 
   if (loading) return <div className="text-center p-4">Loading…</div>;

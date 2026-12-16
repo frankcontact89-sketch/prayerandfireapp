@@ -1,3 +1,4 @@
+import { useAdminRefresh, useRegisterAdminRefresh } from "./adminRefresh";
 import React, { useState, useEffect } from "react";
 import { z } from "zod";
 import { supabase } from "@/integrations/supabase/client";
@@ -47,7 +48,8 @@ export function AdminLinks({ t }: { t: (key: string) => string }) {
     fetchLinks();
   }, []);
 
-  const fetchLinks = async () => {
+  const { run: readForRefresh, afterWrite } = useAdminRefresh();
+  const loadSnapshot = async () => {
     const { data, error } = await supabase
       .from("app_links")
       .select("*")
@@ -59,6 +61,8 @@ export function AdminLinks({ t }: { t: (key: string) => string }) {
       setLinks(data || []);
     }
   };
+  const fetchLinks = (afterMutation = false) => (afterMutation ? afterWrite : readForRefresh)(loadSnapshot);
+  useRegisterAdminRefresh(() => fetchLinks());
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -91,7 +95,7 @@ export function AdminLinks({ t }: { t: (key: string) => string }) {
         setIsOpen(false);
         setEditingLink(null);
         setFormData({ title: "", url: "", icon: "" });
-        fetchLinks();
+        fetchLinks(true);
       }
     } else {
       const { error } = await supabase
@@ -104,7 +108,7 @@ export function AdminLinks({ t }: { t: (key: string) => string }) {
         toast({ title: "Link created successfully" });
         setIsOpen(false);
         setFormData({ title: "", url: "", icon: "" });
-        fetchLinks();
+        fetchLinks(true);
       }
     }
   };
@@ -119,7 +123,7 @@ export function AdminLinks({ t }: { t: (key: string) => string }) {
       toast({ title: "Error deleting link", variant: "destructive" });
     } else {
       toast({ title: "Link deleted successfully" });
-      fetchLinks();
+      fetchLinks(true);
     }
   };
 

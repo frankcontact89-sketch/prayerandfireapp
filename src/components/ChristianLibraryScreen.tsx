@@ -1,3 +1,5 @@
+import { usePullToRefresh } from "@/hooks/usePullToRefresh";
+import { PullRefreshIndicator } from "@/components/PullRefreshIndicator";
 import React, { useEffect, useRef, useState } from "react";
 import { Library as LibraryIcon, ChevronRight, Landmark, GraduationCap } from "lucide-react";
 import { SimpleScreen } from "./SimpleScreen";
@@ -35,38 +37,51 @@ export function ChristianLibraryScreen({ onBack, language, onOpenArticle, onNavi
   const [solasCount, setSolasCount] = useState<number>(0);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
-  const [retryCount, setRetryCount] = useState(0);
+  const request = useRef<{ controller: AbortController; done: Promise<void> }>();
 
-  useEffect(() => {
+  const refreshLibrary = () => {
+    if (request.current) return request.current.done;
     const controller = new AbortController();
-    let active = true, failed = false;
+    let failed = false;
     const signal = controller.signal;
     // Keep the main catalog and Academy usable while the optional counts load.
     const deadline = setTimeout(() => controller.abort(), 8000);
-    const fail = () => { failed = true; if (active) setLoadError(true); };
+    const fail = () => { failed = true; if (request.current?.controller === controller) setLoadError(true); };
     setLoadError(false);
     const articles = (async () => {
       try {
         const {data, error} = await supabase.from("library_articles").select("*")
           .eq("is_published", true).order("category").order("order_index").abortSignal(signal);
         if (error) { fail(); return; }
-        if (active) setRows(data || []);
+        if (request.current?.controller === controller) setRows(data || []);
       } catch { fail(); }
-      finally { if (active) setLoading(false); }
+      finally { if (request.current?.controller === controller) setLoading(false); }
     })();
     const count = async (table: "greek_words" | "solas", set: (value: number) => void) => {
       try {
         const result = await supabase.from(table).select("id", { count: "exact", head: true }).abortSignal(signal);
         if (result.error) { fail(); return; }
-        if (active) set(result.count || 0);
+        if (request.current?.controller === controller) set(result.count || 0);
       } catch { fail(); }
     };
-    void Promise.all([articles, count("greek_words", setWordsCount), count("solas", setSolasCount)]).finally(() => {
+    const done = Promise.all([articles, count("greek_words", setWordsCount), count("solas", setSolasCount)]).then(() => {}).finally(() => {
       clearTimeout(deadline);
-      if (active && !failed) setLoadError(false);
+      if (request.current?.controller === controller) {
+        if (!failed) setLoadError(false);
+        request.current = undefined;
+      }
     });
-    return () => { active = false; clearTimeout(deadline); controller.abort(); };
-  }, [retryCount]);
+    request.current = { controller, done };
+    return done;
+  };
+  useEffect(() => {
+    void refreshLibrary();
+    return () => {
+      request.current?.controller.abort();
+      request.current = undefined;
+    };
+  }, []);
+  const libraryPull = usePullToRefresh(refreshLibrary);
 
   const title = L(language, "Library & Academy", "Biblioteca y Academia", "Biblioteca e Academia");
 
@@ -77,7 +92,8 @@ export function ChristianLibraryScreen({ onBack, language, onOpenArticle, onNavi
 
   return (
     <SimpleScreen adaptive title={title} icon={<LibraryIcon className="w-6 h-6" />} onBack={onBack}>
-      <div className="space-y-6">
+      <div {...libraryPull.bind} className="relative space-y-6">
+        <PullRefreshIndicator refreshing={libraryPull.refreshing} pull={libraryPull.pull} />
         {/* Keep the original Prayer & Fire burgundy/gold theme; ABBA blue applies only inside its portal. */}
         <section aria-label="ABBA Academy" className="rounded-xl border border-[#681B3D]/25 bg-white p-4 dark:border-[#E5BB70]/30 dark:bg-[#220D19]/70">
           <div className="flex items-start gap-3">
@@ -108,7 +124,7 @@ export function ChristianLibraryScreen({ onBack, language, onOpenArticle, onNavi
         {loadError && (
           <div role="alert" className="rounded-xl border border-[#E5BB70]/30 p-4 text-center">
             <p>{L(language, "Some library content could not be loaded.", "No se pudo cargar parte del contenido de la biblioteca.", "Não foi possível carregar parte do conteúdo da biblioteca.")}</p>
-            <button type="button" disabled={loading} onClick={() => { setLoading(true); setRetryCount(n => n + 1); }}
+            <button type="button" disabled={loading} onClick={() => void refreshLibrary()}
               className="mt-2 min-h-11 rounded-lg border border-[#E5BB70]/60 px-4 text-[#E5BB70]">
               {L(language, "Try again", "Intentar de nuevo", "Tentar novamente")}
             </button>
@@ -196,7 +212,6 @@ export function AbbaAcademyPortalScreen({ onBack, language }: { onBack: () => vo
   const [loading, setLoading] = useState(true);
   const [selectedCourse, setSelectedCourse] = useState<string | null>(null);
   const [selectedLesson, setSelectedLesson] = useState<string | null>(null);
-  const [retry, setRetry] = useState(0);
   const [sessionRevision, setSessionRevision] = useState(0);
   const [prayerFireAccountId, setPrayerFireAccountId] = useState<string | null>(null);
   const [accountIdCopied, setAccountIdCopied] = useState(false);
@@ -211,6 +226,7 @@ export function AbbaAcademyPortalScreen({ onBack, language }: { onBack: () => vo
   const lastPositionSent = useRef<Record<string, number>>({});
   const academyAccount = useRef<string | null>();
   const accessRequest = useRef<AbortController>();
+  const pendingAccess = useRef<Promise<void>>();
   const contentRequest = useRef<AbortController>();
 
   useEffect(() => {
@@ -244,11 +260,12 @@ export function AbbaAcademyPortalScreen({ onBack, language }: { onBack: () => vo
   }, []);
 
 
-  useEffect(() => {
+  const refreshAcademy = () => {
     if (academyAccount.current === null) {
       setLoading(false);
-      return;
+      return Promise.resolve();
     }
+    if (pendingAccess.current && !accessRequest.current?.signal.aborted) return pendingAccess.current;
     const controller = new AbortController();
     accessRequest.current = controller;
     // A pending media response belongs to the previous authorization check.
@@ -257,7 +274,7 @@ export function AbbaAcademyPortalScreen({ onBack, language }: { onBack: () => vo
     // Keep the current authorized lesson visible during routine refreshes.
     // Account changes explicitly clear access in the auth listener below.
     setLoading(true);
-    loadAcademyAccess(controller.signal)
+    const done = loadAcademyAccess(controller.signal)
       .then((value) => {
         if (controller.signal.aborted) return;
         setAccess(value);
@@ -278,10 +295,17 @@ export function AbbaAcademyPortalScreen({ onBack, language }: { onBack: () => vo
         }
       })
       .finally(() => {
+        if (accessRequest.current === controller) pendingAccess.current = undefined;
         if (!controller.signal.aborted) setLoading(false);
       });
-    return () => controller.abort();
-  }, [retry, sessionRevision]);
+    pendingAccess.current = done;
+    return done;
+  };
+  useEffect(() => {
+    void refreshAcademy();
+    return () => accessRequest.current?.abort();
+  }, [sessionRevision]);
+  const academyPull = usePullToRefresh(refreshAcademy);
 
   useEffect(() => {
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
@@ -321,7 +345,7 @@ export function AbbaAcademyPortalScreen({ onBack, language }: { onBack: () => vo
     // lessons without requiring another TestFlight release.
     const refreshOnResume = () => {
       if (document.visibilityState === "visible") {
-        setRetry((value) => value + 1);
+        void refreshAcademy();
       }
     };
     document.addEventListener("visibilitychange", refreshOnResume);
@@ -329,7 +353,7 @@ export function AbbaAcademyPortalScreen({ onBack, language }: { onBack: () => vo
     // Pause network refreshes while the app is in the background.
     const interval = window.setInterval(() => {
       if (document.visibilityState === "visible") {
-        setRetry((value) => value + 1);
+        void refreshAcademy();
       }
     }, 5 * 60 * 1000);
     return () => {
@@ -395,7 +419,8 @@ export function AbbaAcademyPortalScreen({ onBack, language }: { onBack: () => vo
     : undefined;
 
   return (
-    <section className="min-h-[70vh] bg-[#071A34] px-5 py-8 text-white" aria-label="ABBA Academy">
+    <section {...academyPull.bind} className="relative min-h-[70vh] bg-[#071A34] px-5 py-8 text-white" aria-label="ABBA Academy">
+      <PullRefreshIndicator refreshing={academyPull.refreshing} pull={academyPull.pull} />
       <div className="mx-auto max-w-2xl">
         <div className="mb-6 flex items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">
@@ -425,7 +450,7 @@ export function AbbaAcademyPortalScreen({ onBack, language }: { onBack: () => vo
             <h2 className="text-xl font-semibold">
               {L(language, "Academy access could not be verified", "No se pudo verificar el acceso a la Academia", "Não foi possível verificar o acesso à Academia")}
             </h2>
-            <button type="button" onClick={() => setRetry((value) => value + 1)}
+            <button type="button" onClick={() => void refreshAcademy()}
               className="mt-5 rounded-lg border border-[#D9BD81] px-4 py-2 text-sm text-[#D9BD81]">
               {L(language, "Try again", "Intentar de nuevo", "Tentar novamente")}
             </button>
@@ -488,7 +513,7 @@ export function AbbaAcademyPortalScreen({ onBack, language }: { onBack: () => vo
                 </button>
               </div>
             )}
-            <button type="button" onClick={() => setRetry((value) => value + 1)}
+            <button type="button" onClick={() => void refreshAcademy()}
               className="mt-5 rounded-lg border border-[#D9BD81] px-4 py-2 text-sm text-[#D9BD81]">
               {L(language, "Check again", "Verificar de nuevo", "Verificar novamente")}
             </button>
@@ -531,7 +556,7 @@ export function AbbaAcademyPortalScreen({ onBack, language }: { onBack: () => vo
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <h2 className="text-xl font-semibold">{activeCourse.title}</h2>
                   <button type="button" disabled={loading}
-                    onClick={() => setRetry((value) => value + 1)}
+                    onClick={() => void refreshAcademy()}
                     aria-label={L(language, "Refresh course and progress", "Actualizar curso y progreso", "Atualizar curso e progresso")}
                     className="rounded-lg border border-[#D9BD81] px-3 py-2 text-xs text-[#D9BD81] disabled:opacity-50">
                     {loading
@@ -596,7 +621,10 @@ export function AbbaAcademyPortalScreen({ onBack, language }: { onBack: () => vo
                           setCompletionError(false);
                           try {
                             const saved = await completeAcademyLesson(activeLesson.id);
-                            if (saved) setRetry(n => n + 1);
+                            if (saved) {
+                              await pendingAccess.current;
+                              void refreshAcademy();
+                            }
                             else setCompletionError(true);
                           } finally {
                             setSavingCompletion(false);

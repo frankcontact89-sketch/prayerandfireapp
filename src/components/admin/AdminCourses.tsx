@@ -1,3 +1,4 @@
+import { useAdminRefresh, useRegisterAdminRefresh } from "./adminRefresh";
 import React, { useState, useEffect, useRef } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -48,7 +49,8 @@ export function AdminCourses({ t }: { t: (en: string, es: string) => string }) {
 
   useEffect(() => { fetchCourses(); }, []);
 
-  const fetchCourses = async () => {
+  const { run: readForRefresh, afterWrite } = useAdminRefresh();
+  const loadSnapshot = async () => {
     const { data, error } = await supabase
       .from("courses")
       .select("*")
@@ -57,6 +59,8 @@ export function AdminCourses({ t }: { t: (en: string, es: string) => string }) {
     else setCourses((data as Course[]) || []);
     setLoading(false);
   };
+  const fetchCourses = (afterMutation = false) => (afterMutation ? afterWrite : readForRefresh)(loadSnapshot);
+  useRegisterAdminRefresh(() => fetchCourses());
 
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -109,7 +113,7 @@ export function AdminCourses({ t }: { t: (en: string, es: string) => string }) {
       toast({ title: "Error", description: error.message, variant: "destructive" });
     } else {
       toast({ title: editing ? t("Course updated", "Curso actualizado") : t("Course added", "Curso agregado") });
-      setOpen(false); setEditing(null); setForm(empty); fetchCourses();
+      setOpen(false); setEditing(null); setForm(empty); fetchCourses(true);
     }
   };
 
@@ -117,7 +121,7 @@ export function AdminCourses({ t }: { t: (en: string, es: string) => string }) {
     if (!confirm(t("Delete this course?", "¿Eliminar este curso?"))) return;
     const { error } = await supabase.from("courses").delete().eq("id", id);
     if (error) toast({ title: "Error", description: error.message, variant: "destructive" });
-    else { toast({ title: t("Deleted", "Eliminado") }); fetchCourses(); }
+    else { toast({ title: t("Deleted", "Eliminado") }); fetchCourses(true); }
   };
 
   const openEdit = (c: Course) => {

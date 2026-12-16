@@ -55,3 +55,18 @@ test("a rejected refresh does not suppress the next catch-up", async () => {
   assert.equal(count, 2);
   refresh.stop();
 });
+
+test("two manual gestures while idle share one completed history read", async () => {
+  let count = 0, release, started;
+  const pending = new Promise(resolve => { release = resolve; });
+  const entered = new Promise(resolve => { started = resolve; });
+  const refresh = coalesceRefresh(async () => { count++; started(); await pending; }, assert.fail, 0);
+  const one = refresh.refreshAndWait();
+  const two = refresh.refreshAndWait();
+  await entered;
+  assert.equal(count, 1);
+  release();
+  await Promise.all([one,two]);
+  assert.equal(count, 1);
+  refresh.stop();
+});

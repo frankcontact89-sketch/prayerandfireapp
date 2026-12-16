@@ -1,3 +1,4 @@
+import { useAdminRefresh, useRegisterAdminRefresh } from "./adminRefresh";
 import React, { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -28,12 +29,15 @@ export function AdminVerses({ t }: { t: (en: string, es: string) => string }) {
 
   useEffect(() => { fetch(); }, []);
 
-  const fetch = async () => {
+  const { run: readForRefresh, afterWrite } = useAdminRefresh();
+  const loadSnapshot = async () => {
     const { data, error } = await supabase.from("verses").select("*").order("order_index");
     if (error) toast({ title: "Error", description: error.message, variant: "destructive" });
     else setVerses((data as Verse[]) || []);
     setLoading(false);
   };
+  const fetch = (afterMutation = false) => (afterMutation ? afterWrite : readForRefresh)(loadSnapshot);
+  useRegisterAdminRefresh(() => fetch());
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -46,19 +50,19 @@ export function AdminVerses({ t }: { t: (en: string, es: string) => string }) {
       ? await supabase.from("verses").update(payload).eq("id", editing.id)
       : await supabase.from("verses").insert([payload]);
     if (error) toast({ title: "Error", description: error.message, variant: "destructive" });
-    else { toast({ title: editing ? t("Updated", "Actualizado") : t("Added", "Agregado") }); setOpen(false); setEditing(null); setForm(empty); fetch(); }
+    else { toast({ title: editing ? t("Updated", "Actualizado") : t("Added", "Agregado") }); setOpen(false); setEditing(null); setForm(empty); fetch(true); }
   };
 
   const del = async (id: string) => {
     if (!confirm(t("Delete this verse?", "¿Eliminar este versículo?"))) return;
     const { error } = await supabase.from("verses").delete().eq("id", id);
     if (error) toast({ title: "Error", description: error.message, variant: "destructive" });
-    else { toast({ title: t("Deleted", "Eliminado") }); fetch(); }
+    else { toast({ title: t("Deleted", "Eliminado") }); fetch(true); }
   };
 
   const toggle = async (v: Verse) => {
     await supabase.from("verses").update({ is_active: !v.is_active }).eq("id", v.id);
-    fetch();
+    fetch(true);
   };
 
   const openEdit = (v: Verse) => { setEditing(v); setForm(v); setOpen(true); };

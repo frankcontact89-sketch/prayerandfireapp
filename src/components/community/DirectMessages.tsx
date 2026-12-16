@@ -1,3 +1,5 @@
+import { usePullToRefresh } from "@/hooks/usePullToRefresh";
+import { PullRefreshIndicator } from "@/components/PullRefreshIndicator";
 import { coalesceRefresh } from "./coalesceRefresh";
 import { createConversationMemory } from "./conversationMemory";
 import { ArrowLeft } from "lucide-react";
@@ -36,6 +38,8 @@ function DirectMessagesView({ otherId, userId, name, language, onClose, inline =
   const active = useRef(false);
   const seq = useRef(0);
   const scheduleRefresh = useRef<(() => void) | null>(null);
+  const manualRefresh = useRef<(() => Promise<void>) | null>(null);
+  const directPull = usePullToRefresh(async () => { await manualRefresh.current?.(); });
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false);
@@ -84,6 +88,7 @@ function DirectMessagesView({ otherId, userId, name, language, onClose, inline =
     const history = coalesceRefresh(load, () => { setLoadingHistory(false); setLoadError(true); });
     const schedule = history.refresh;
     scheduleRefresh.current = schedule;
+    manualRefresh.current = history.refreshAndWait;
     const changed = (payload: { new: Record<string, unknown> }) => {
       const row = payload.new;
       if ((row.sender_id === userId && row.recipient_id === otherId) ||
@@ -103,6 +108,7 @@ function DirectMessagesView({ otherId, userId, name, language, onClose, inline =
       active.current = false;
       seq.current++;
       scheduleRefresh.current = null;
+      manualRefresh.current = null;
       history.stop();
       document.removeEventListener("visibilitychange", refresh);
       window.removeEventListener("online", refresh);
@@ -137,7 +143,7 @@ function DirectMessagesView({ otherId, userId, name, language, onClose, inline =
   };
 
   const conversation = <>
-        <ol className={inline ? "min-h-0 flex-1 overflow-y-auto space-y-2 px-4 py-4" : "max-h-[35dvh] overflow-y-auto space-y-2"}>
+        <ol {...directPull.bind} className={inline ? "relative min-h-0 flex-1 overflow-y-auto overscroll-contain space-y-2 px-4 py-4" : "relative max-h-[35dvh] overflow-y-auto overscroll-contain space-y-2"}>{(directPull.pull>0||directPull.refreshing)&&<li className="pointer-events-none absolute inset-x-0 top-0 z-10 list-none"><PullRefreshIndicator refreshing={directPull.refreshing} pull={directPull.pull} /></li>}
           {messages.map(message => <li key={message.id} className={`whitespace-pre-wrap break-words rounded-xl px-3 py-2 text-sm ${message.sender_id === userId ? "ml-8 bg-primary text-primary-foreground" : "mr-8 bg-secondary"}`}>{message.body}</li>)}
         </ol>
         {loadingHistory && !loadError && <p role="status" className="px-4 py-2 text-sm text-muted-foreground">{t("Loading messages…", "Cargando mensajes…", "Carregando mensagens…")}</p>}

@@ -1,4 +1,7 @@
-import React, { useState, useEffect } from "react";
+import { usePullToRefresh } from "@/hooks/usePullToRefresh";
+import { PullRefreshIndicator } from "@/components/PullRefreshIndicator";
+import { withAuthDeadline } from "@/lib/auth-connection";
+import React, { useState, useEffect, useRef } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Flame, ArrowLeft, Trash2, X } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
@@ -18,48 +21,75 @@ export function NotificationsScreen({ t, onBack }: NotificationsScreenProps) {
   const [selectedNotification, setSelectedNotification] = useState<Notification | null>(null);
   const { toast } = useToast();
 
+  const active = useRef<AbortController>();
+  const pending = useRef<Promise<void>>();
+  const followUp = useRef(false);
+  const errorCopy = useRef({ t, toast });
+  errorCopy.current = { t, toast };
+
+  const fetchNotifications = (afterChange = false): Promise<void> => {
+    const lifetime = active.current;
+    if (!lifetime || lifetime.signal.aborted) return Promise.resolve();
+    if (pending.current) {
+      if (afterChange) followUp.current = true;
+      return pending.current;
+    }
+    const load = async () => {
+      do {
+        followUp.current = false;
+        const query = new AbortController();
+        const abort = () => query.abort();
+        lifetime.signal.addEventListener("abort", abort, { once: true });
+        const timeout = window.setTimeout(abort, 8000);
+        try {
+          const { data: { user }, error: authError } = await withAuthDeadline(supabase.auth.getUser(), 8000);
+          if (query.signal.aborted) continue;
+          if (authError) throw authError;
+          if (!user) {
+            setNotifications([]);
+            return;
+          }
+          const { data, error } = await supabase.from("notifications").select("*")
+            .or(`user_id.eq.${user.id},user_id.is.null`)
+            .order("created_at", { ascending: false }).abortSignal(query.signal);
+          if (error) throw error;
+          if (!query.signal.aborted) setNotifications((data || []) as Notification[]);
+        } catch {
+          if (!lifetime.signal.aborted) {
+            const copy = errorCopy.current;
+            copy.toast({ title: copy.t("error"), description: copy.t("failedToLoadNotifications"), variant: "destructive" });
+          }
+        } finally {
+          clearTimeout(timeout);
+          lifetime.signal.removeEventListener("abort", abort);
+          if (!lifetime.signal.aborted) setLoading(false);
+        }
+      } while (!lifetime.signal.aborted && followUp.current);
+    };
+    const result = load().finally(() => {
+      if (pending.current === result) pending.current = undefined;
+    });
+    pending.current = result;
+    return result;
+  };
+
   useEffect(() => {
-    
-    fetchNotifications();
-
-
-    // Subscribe to realtime changes for this screen
-    const channel = supabase
-      .channel('notifications-screen-changes')
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications' }, (payload) => {
-        fetchNotifications();
-      })
-      .subscribe((status) => {
-      });
-
+    const lifetime = new AbortController();
+    active.current = lifetime;
+    void fetchNotifications();
+    const channel = supabase.channel("notifications-screen-changes")
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "notifications" }, () => {
+        void fetchNotifications(true);
+      }).subscribe();
     return () => {
-      supabase.removeChannel(channel);
+      lifetime.abort();
+      pending.current = undefined;
+      followUp.current = false;
+      void supabase.removeChannel(channel);
     };
   }, []);
 
-  const fetchNotifications = async () => {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) {
-      setLoading(false);
-      return;
-    }
-
-
-    const { data, error } = await supabase
-      .from("notifications")
-      .select("*")
-      .or(`user_id.eq.${user.id},user_id.is.null`)
-      .order("created_at", { ascending: false });
-
-    if (error) {
-      console.error("[NotificationsScreen] Fetch error:", error);
-      toast({ title: t("error"), description: t("failedToLoadNotifications"), variant: "destructive" });
-    } else {
-      setNotifications((data || []) as Notification[]);
-    }
-
-    setLoading(false);
-  };
+  const { bind, refreshing, pull } = usePullToRefresh(() => fetchNotifications(), !loading && !selectedNotification);
 
   const markAsRead = async (id: string) => {
     const { error } = await supabase.from("notifications").update({ is_read: true }).eq("id", id);
@@ -101,9 +131,9 @@ export function NotificationsScreen({ t, onBack }: NotificationsScreenProps) {
       return;
     }
     toast({ title: t("success"), description: t("readNotificationsDeleted") });
-    fetchNotifications();
+    void fetchNotifications(true);
   };
-  const deleteNotification = async (id: string) => { await supabase.from("notifications").delete().eq("id", id); fetchNotifications(); };
+  const deleteNotification = async (id: string) => { await supabase.from("notifications").delete().eq("id", id); void fetchNotifications(true); };
   const openNotification = async (notification: Notification) => { 
     setSelectedNotification(notification); 
     // Only mark user-specific notifications as read in DB
@@ -148,7 +178,8 @@ export function NotificationsScreen({ t, onBack }: NotificationsScreenProps) {
   if (loading) return <div className="max-w-2xl mx-auto p-6"><div className="text-center text-muted-foreground">{t("loading")}</div></div>;
 
   return (
-    <div className="max-w-2xl mx-auto p-6 space-y-4">
+    <div {...bind} className="relative max-w-2xl mx-auto p-6 space-y-4">
+      <PullRefreshIndicator refreshing={refreshing} pull={pull} />
       <div className="flex items-center justify-between mb-6">
         <div className="flex items-center gap-4">
           <button onClick={onBack} aria-label={t("back")} className="text-primary hover:text-primary/80 transition-colors p-2 -ml-2"><ArrowLeft className="w-6 h-6" /></button>

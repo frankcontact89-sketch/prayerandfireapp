@@ -1,3 +1,4 @@
+import { useAdminRefresh, useRegisterAdminRefresh } from "./adminRefresh";
 import React, { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -20,12 +21,15 @@ export function AdminLibrary() {
   const [publishing, setPublishing] = useState(false);
   const { toast } = useToast();
 
-  const fetchRows = async () => {
-    const { data } = await supabase.from("library_articles").select("*")
+  const { run: readForRefresh, afterWrite } = useAdminRefresh();
+  const loadSnapshot = async () => {
+    const { data, error } = await supabase.from("library_articles").select("*")
       .order("category").order("order_index");
-    setRows(data || []);
+    if (!error) setRows(data || []);
     setLoading(false);
   };
+  const fetchRows = (afterMutation = false) => (afterMutation ? afterWrite : readForRefresh)(loadSnapshot);
+  useRegisterAdminRefresh(() => fetchRows());
   useEffect(() => { fetchRows(); }, []);
 
   const setField = (id: string, k: string, v: any) =>
@@ -46,7 +50,7 @@ export function AdminLibrary() {
     if (error) return toast({ title: "Error", description: error.message, variant: "destructive" });
     toast({ title: "Saved" });
     setDrafts((x) => { const n = { ...x }; delete n[row.id]; return n; });
-    fetchRows();
+    fetchRows(true);
   };
 
   const togglePub = async (row: any) => {
@@ -74,7 +78,7 @@ export function AdminLibrary() {
   const remove = async (row: any) => {
     if (!confirm("Delete this article?")) return;
     await supabase.from("library_articles").delete().eq("id", row.id);
-    fetchRows();
+    fetchRows(true);
   };
 
   if (loading) return <div className="text-center p-4">Loading…</div>;

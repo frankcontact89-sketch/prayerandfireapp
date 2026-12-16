@@ -1,3 +1,4 @@
+import { useAdminRefresh, useRegisterAdminRefresh } from "./adminRefresh";
 import React, { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -23,12 +24,15 @@ export function AdminContent({ t }: { t: (en: string, es: string) => string }) {
 
   useEffect(() => { fetch(); }, []);
 
-  const fetch = async () => {
+  const { run: readForRefresh, afterWrite } = useAdminRefresh();
+  const loadSnapshot = async () => {
     const { data, error } = await supabase.from("app_content").select("*").order("key");
     if (error) toast({ title: "Error", description: error.message, variant: "destructive" });
     else setRows((data as ContentRow[]) || []);
     setLoading(false);
   };
+  const fetch = (afterMutation = false) => (afterMutation ? afterWrite : readForRefresh)(loadSnapshot);
+  useRegisterAdminRefresh(() => fetch());
 
   const setField = (id: string, field: keyof ContentRow, value: string) => {
     setDrafts((d) => ({ ...d, [id]: { ...d[id], [field]: value } }));
@@ -44,7 +48,7 @@ export function AdminContent({ t }: { t: (en: string, es: string) => string }) {
     }).eq("id", row.id);
     setSavingId(null);
     if (error) toast({ title: "Error", description: error.message, variant: "destructive" });
-    else { toast({ title: t("Saved", "Guardado") }); fetch(); setDrafts((d) => { const n = { ...d }; delete n[row.id]; return n; }); }
+    else { toast({ title: t("Saved", "Guardado") }); fetch(true); setDrafts((d) => { const n = { ...d }; delete n[row.id]; return n; }); }
   };
 
   if (loading) return <div className="text-center p-4">{t("Loading", "Cargando")}...</div>;

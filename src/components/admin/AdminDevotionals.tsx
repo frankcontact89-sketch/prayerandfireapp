@@ -1,3 +1,4 @@
+import { useAdminRefresh, useRegisterAdminRefresh } from "./adminRefresh";
 import React, { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -23,12 +24,15 @@ export function AdminDevotionals() {
   const [savingId, setSavingId] = useState<string | null>(null);
   const { toast } = useToast();
 
-  const fetchRows = async () => {
-    const { data } = await supabase
+  const { run: readForRefresh, afterWrite } = useAdminRefresh();
+  const loadSnapshot = async () => {
+    const { data, error } = await supabase
       .from("devotionals").select("*").order("date", { ascending: false });
-    setRows(data || []);
+    if (!error) setRows(data || []);
     setLoading(false);
   };
+  const fetchRows = (afterMutation = false) => (afterMutation ? afterWrite : readForRefresh)(loadSnapshot);
+  useRegisterAdminRefresh(() => fetchRows());
   useEffect(() => { fetchRows(); }, []);
 
   const setField = (id: string, k: string, v: any) =>
@@ -53,18 +57,18 @@ export function AdminDevotionals() {
     if (error) return toast({ title: "Error", description: error.message, variant: "destructive" });
     toast({ title: "Saved" });
     setDrafts((x) => { const n = { ...x }; delete n[row.id]; return n; });
-    fetchRows();
+    fetchRows(true);
   };
 
   const togglePublish = async (row: any) => {
     await supabase.from("devotionals").update({ is_published: !row.is_published }).eq("id", row.id);
-    fetchRows();
+    fetchRows(true);
   };
 
   const remove = async (row: any) => {
     if (!confirm("Delete this devotional?")) return;
     await supabase.from("devotionals").delete().eq("id", row.id);
-    fetchRows();
+    fetchRows(true);
   };
 
   const parseArr = (v: string) => v.split("\n").map((s) => s.trim()).filter(Boolean);

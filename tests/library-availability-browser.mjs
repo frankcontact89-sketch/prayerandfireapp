@@ -6,6 +6,16 @@ const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright-core");
 const base = process.env.PF_TEST_URL || "http://127.0.0.1:4177";
 assert.equal(new URL(base).hostname, "127.0.0.1");
+const pullDown = locator => locator.evaluate(target => {
+  const touch = (type, y, ended = false) => {
+    const point = new Touch({identifier:1,target,clientX:50,clientY:y});
+    target.dispatchEvent(new TouchEvent(type,{bubbles:true,cancelable:true,touches:ended?[]:[point],changedTouches:[point]}));
+  };
+  touch("touchstart",100);
+  touch("touchmove",205);
+  touch("touchend",205,true);
+});
+
 test("Academy and articles stay available while optional counts stall; article failure can recover", async () => {
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM_PATH || "/usr/bin/chromium",args:["--no-sandbox"]});
   let finishCounts;
@@ -23,7 +33,9 @@ test("Academy and articles stay available while optional counts stall; article f
       localStorage.setItem("pf_dark_mode","false");
     },session);
     await page.routeWebSocket("**/*", socket=>socket.close());
-    let reads=0;
+    let reads=0, listReads=0;
+    let releaseRefresh;
+    const secondRead = new Promise(resolve => { releaseRefresh=resolve; });
     let noteAttempts=0;
     let savedNote="Nota anterior";
     let openedAtLeastOnce=false;
@@ -46,6 +58,8 @@ test("Academy and articles stay available while optional counts stall; article f
           return route.fulfill({status:200,headers:header,json:article});
         }
         openedAtLeastOnce=true;
+        listReads++;
+        if (listReads === 2) await secondRead;
         return route.fulfill({status:200,headers:header,json:[article]});
       }
       if(name==="user_notes"){
@@ -92,6 +106,19 @@ test("Academy and articles stay available while optional counts stall; article f
     await page.evaluate(() => document.documentElement.classList.remove("dark"));
     const academyTarget = await contrastChecks[1][1].boundingBox();
     assert.ok(academyTarget && academyTarget.height >= 44 && academyTarget.x + academyTarget.width <= 320);
+    const existing = page.getByRole("button",{name:"Una vida de oración",exact:true});
+    await existing.waitFor();
+    finishCounts();
+    await page.waitForFunction(() => !document.body.innerText.includes("Cargando la biblioteca"));
+    await page.waitForTimeout(250);
+    await pullDown(academy);
+    for (let i=0;i<50 && listReads<2;i++) await page.waitForTimeout(30);
+    assert.equal(listReads,2);
+    assert.equal(await existing.count(),1,"article stays visible during the pending GET");
+    await pullDown(academy);
+    await page.waitForTimeout(130);
+    assert.equal(listReads,2,"repeated pulls do not duplicate the read");
+    releaseRefresh();
     await page.getByRole("button",{name:"Una vida de oración",exact:true}).click({timeout:5500});
     assert.equal(openedAtLeastOnce,true);
     await page.getByRole("alert").getByText("No se pudo cargar este artículo.").waitFor({timeout:6000});

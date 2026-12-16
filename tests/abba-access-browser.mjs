@@ -16,6 +16,16 @@ const lesson = { id:"80000000-0000-4000-8000-000000000002", course_id:mockCourse
   title:"Demo private lesson", description:null, summary:"Demo private summary", duration_minutes:5, videos:[], attachments:[] };
 const resource = {name:"Demo private audio",type:"audio",url:`https://${bridgeHost}/storage/v1/object/sign/abba-course-files/test-only/demo.wav?token=fixture`};
 
+const pullDown = locator => locator.evaluate(target => {
+  const touch = (type, y, ended = false) => {
+    const point = new Touch({identifier:1,target,clientX:50,clientY:y});
+    target.dispatchEvent(new TouchEvent(type,{bubbles:true,cancelable:true,touches:ended?[]:[point],changedTouches:[point]}));
+  };
+  touch("touchstart",100);
+  touch("touchmove",205);
+  touch("touchend",205,true);
+});
+
 test("Library opens Academy only with the latest enrollment and media authorization", { timeout: 20000 }, async () => {
   const browser = await chromium.launch({ executablePath:process.env.CHROMIUM_PATH || "/usr/bin/chromium",args:["--no-sandbox"] });
   let finish;
@@ -74,7 +84,7 @@ test("Library opens Academy only with the latest enrollment and media authorizat
     assert.equal(await page.locator("video").count(),1);
     assert.equal(await button("Next lesson").count(),0);
     holdNext=true;
-    await button("Refresh course and progress").click();
+    await pullDown(page.getByRole("region",{name:"ABBA Academy"}));
     for (let i=0;i<60&&!holdCaptured;i++)await page.waitForTimeout(30);
     assert.equal(holdCaptured,true);
     state="not_enrolled";

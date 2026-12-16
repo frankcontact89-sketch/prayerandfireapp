@@ -1,3 +1,4 @@
+import { useAdminRefresh, useRegisterAdminRefresh } from "./adminRefresh";
 import React, { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -27,10 +28,13 @@ export function AdminGreekWords() {
   const { toast } = useToast();
 
   useEffect(() => { fetchRows(); }, []);
-  const fetchRows = async () => {
-    const { data } = await supabase.from("greek_words").select("*").order("order_index");
-    setRows(data || []); setLoading(false);
+  const { run: readForRefresh, afterWrite } = useAdminRefresh();
+  const loadSnapshot = async () => {
+    const { data, error } = await supabase.from("greek_words").select("*").order("order_index");
+    if (!error) setRows(data || []); setLoading(false);
   };
+  const fetchRows = (afterMutation = false) => (afterMutation ? afterWrite : readForRefresh)(loadSnapshot);
+  useRegisterAdminRefresh(() => fetchRows());
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -45,7 +49,7 @@ export function AdminGreekWords() {
     if (error) toast({ title: "Error", description: error.message, variant: "destructive" });
     else {
       toast({ title: editingId ? "Updated" : "Added" });
-      setDialogOpen(false); setForm(emptyForm); setEditingId(null); fetchRows();
+      setDialogOpen(false); setForm(emptyForm); setEditingId(null); fetchRows(true);
     }
   };
 
@@ -53,7 +57,7 @@ export function AdminGreekWords() {
     if (!confirm("Delete this word?")) return;
     const { error } = await supabase.from("greek_words").delete().eq("id", id);
     if (error) toast({ title: "Error", description: error.message, variant: "destructive" });
-    else { toast({ title: "Deleted" }); fetchRows(); }
+    else { toast({ title: "Deleted" }); fetchRows(true); }
   };
 
   const edit = (row: any) => {

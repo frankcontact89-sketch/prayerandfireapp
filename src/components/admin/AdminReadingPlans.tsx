@@ -1,3 +1,4 @@
+import { useAdminRefresh, useRegisterAdminRefresh } from "./adminRefresh";
 import React, { useEffect, useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -22,11 +23,14 @@ export function AdminReadingPlans() {
   const [deletingPlan, setDeletingPlan] = useState(false);
   const { toast } = useToast();
 
-  const fetchAll = async () => {
-    const { data } = await supabase.from("reading_plans").select("*").order("order_index");
-    setPlans(data || []);
+  const { run: readForRefresh, afterWrite } = useAdminRefresh();
+  const loadSnapshot = async () => {
+    const { data, error } = await supabase.from("reading_plans").select("*").order("order_index");
+    if (!error) setPlans(data || []);
     setLoading(false);
   };
+  const fetchAll = (afterMutation = false) => (afterMutation ? afterWrite : readForRefresh)(loadSnapshot);
+  useRegisterAdminRefresh(() => fetchAll());
   useEffect(() => { fetchAll(); }, []);
 
   const loadDays = async (planId: string) => {
@@ -59,12 +63,12 @@ export function AdminReadingPlans() {
     if (error) return toast({ title: "Error", description: error.message, variant: "destructive" });
     toast({ title: "Saved" });
     setDrafts((x) => { const n = { ...x }; delete n[row.id]; return n; });
-    fetchAll();
+    fetchAll(true);
   };
 
   const togglePub = async (row: any) => {
     await supabase.from("reading_plans").update({ is_published: !row.is_published }).eq("id", row.id);
-    fetchAll();
+    fetchAll(true);
   };
 
   const removePlan = async (row: any) => {

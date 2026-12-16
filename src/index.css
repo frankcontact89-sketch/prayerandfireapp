@@ -2,10 +2,9 @@
 @tailwind components;
 @tailwind utilities;
 
-/* iOS safe-area background: keep status bar / notch area opaque so content
-   never appears to bleed beneath the Dynamic Island. */
+/* Native edge-to-edge shell: individual headers and footers own safe-area padding. */
 html, body, #root {
-  background-color: #000000;
+  background-color: hsl(var(--background));
   height: 100%;
   min-height: 100%;
   width: 100%;
@@ -36,45 +35,7 @@ html, body, #root {
 }
 
 html {
-  background: #000000;
   -webkit-tap-highlight-color: transparent;
-}
-
-body {
-  height: 100dvh;
-  min-height: 100dvh;
-}
-
-#root {
-  height: 100dvh;
-  min-height: 100dvh;
-  overflow: hidden;
-  background-color: #000000;
-}
-
-/* Paint the iOS rubber-band overscroll area black (top and bottom). */
-body::before {
-  content: "";
-  position: fixed;
-  left: 0;
-  right: 0;
-  top: 0;
-  height: env(safe-area-inset-top);
-  background: #000000;
-  pointer-events: none;
-  z-index: 10;
-}
-body::after {
-  content: "";
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: env(safe-area-inset-bottom);
-  padding-bottom: env(safe-area-inset-bottom);
-  background: #000000;
-  pointer-events: none;
-  z-index: 60;
 }
 
 /* Reusable safe-area helpers */
@@ -215,18 +176,5 @@ All colors MUST be HSL.
 
   body {
     @apply text-foreground;
-    background-color: #000;
-  }
-}
-
-/* Tablet / iPad adaptation: scale up the mobile-first UI so it fits larger screens */
-@media (min-width: 768px) {
-  html {
-    zoom: 1.2;
-  }
-}
-@media (min-width: 1024px) {
-  html {
-    zoom: 1.35;
   }
 }

@@ -1,4 +1,7 @@
-import React, { useState } from "react";
+import { usePullToRefresh } from "@/hooks/usePullToRefresh";
+import { PullRefreshIndicator } from "@/components/PullRefreshIndicator";
+import { AdminRefreshContext, type AdminRefresh } from "./admin/adminRefresh";
+import React, { useCallback, useRef, useState } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AdminLinks } from "./admin/AdminLinks";
 import { AdminBranding } from "./admin/AdminBranding";
@@ -30,6 +33,23 @@ export function AdminPanel({ t, onBack, isAdmin, loading }: AdminPanelProps) {
   const label = (en: string, es: string, pt: string) => L(language, en, es, pt);
   const [showChecklist, setShowChecklist] = useState(false);
 
+  const activeRefresh = useRef<AdminRefresh | null>(null);
+  const [hasRefresh, setHasRefresh] = useState(false);
+  const register = useCallback((refresh: AdminRefresh) => {
+    activeRefresh.current = refresh;
+    setHasRefresh(true);
+    return () => {
+      if (activeRefresh.current === refresh) {
+        activeRefresh.current = null;
+        setHasRefresh(false);
+      }
+    };
+  }, []);
+  const { bind, refreshing, pull } = usePullToRefresh(
+    async () => { await activeRefresh.current?.(); },
+    isAdmin && !loading && !showChecklist && hasRefresh,
+  );
+
   if (loading || !isAdmin) {
     return (
       <div className="mx-auto max-w-md p-6 space-y-5">
@@ -50,7 +70,10 @@ export function AdminPanel({ t, onBack, isAdmin, loading }: AdminPanelProps) {
   }
 
   return (
-    <div className="max-w-6xl mx-auto px-4 py-5 space-y-5">
+    <AdminRefreshContext.Provider value={register}>
+    <div {...bind} className="relative min-h-full">
+      <PullRefreshIndicator refreshing={refreshing} pull={pull} />
+      <div className="max-w-6xl mx-auto px-4 py-5 space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 max-w-full items-center gap-2">
           <Button
@@ -143,6 +166,8 @@ export function AdminPanel({ t, onBack, isAdmin, loading }: AdminPanelProps) {
           <AdminNotifications />
         </TabsContent>
       </Tabs>
+      </div>
     </div>
+    </AdminRefreshContext.Provider>
   );
 }

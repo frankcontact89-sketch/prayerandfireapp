@@ -1,3 +1,4 @@
+import { useAdminRefresh, useRegisterAdminRefresh } from "./adminRefresh";
 import React, { useState, useEffect, useRef, useId } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -74,7 +75,8 @@ export function AdminEvents() {
     fetchEvents();
   }, []);
 
-  const fetchEvents = async () => {
+  const { run: readForRefresh, afterWrite } = useAdminRefresh();
+  const loadSnapshot = async () => {
     const { data, error } = await supabase
       .from("events")
       .select("*")
@@ -86,6 +88,8 @@ export function AdminEvents() {
       setEvents(data || []);
     }
   };
+  const fetchEvents = (afterMutation = false) => (afterMutation ? afterWrite : readForRefresh)(loadSnapshot);
+  useRegisterAdminRefresh(() => fetchEvents());
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -122,7 +126,7 @@ export function AdminEvents() {
         ? t("Event updated", "Evento actualizado", "Evento atualizado")
         : t("Event created", "Evento creado", "Evento criado") });
       resetForm();
-      void fetchEvents();
+      void fetchEvents(true);
     } catch {
       toast({
         title: t("Could not save the event.", "No se pudo guardar el evento.", "Não foi possível salvar o evento."),
@@ -159,7 +163,7 @@ export function AdminEvents() {
       toast({ title: t("Could not delete the event", "No se pudo eliminar el evento", "Não foi possível excluir o evento"), variant: "destructive" });
     } else {
       toast({ title: t("Event deleted", "Evento eliminado", "Evento excluído") });
-      fetchEvents();
+      fetchEvents(true);
     }
   };
 
