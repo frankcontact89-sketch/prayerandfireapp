@@ -8,7 +8,7 @@ import { createPrayerFloatLimiter, MAX_VISIBLE_PRAYER_FLOATS, PRAYER_FLOATS, typ
 import "./prayerFloatingReactions.css";
 import { createPortal } from "react-dom";
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type MutableRefObject } from "react";
-import { Mic, MicOff, Hand, Smile, ChevronDown, Users, Volume2, AudioLines, Phone, Smartphone, Bluetooth, Headphones, Check, Settings2 } from "lucide-react";
+import { RotateCw, Mic, MicOff, Hand, Smile, ChevronDown, Users, Volume2, AudioLines, Phone, Smartphone, Bluetooth, Headphones, Check, Settings2 } from "lucide-react";
 import { nativePrayerAudio, prayerAudioRoute } from "./prayerAudioRoute";
 import { supabase } from "@/integrations/supabase/client";
 import { getPrayersPolicy } from "@/lib/prayers-internal";
@@ -1163,8 +1163,10 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
           <span className="block truncate text-xs text-muted-foreground">{audioStatus || (connected ? `${count} · ${duration}` : statusLabel)}</span>
         </span>
       </button>
+      {failed ? <button type="button" className="grid size-11 shrink-0 place-items-center rounded-full bg-secondary" aria-label={labels.retry}
+        onClick={() => retryRef.current()}><RotateCw size={17} aria-hidden="true" /></button> :
       <button type="button" className="grid size-11 place-items-center rounded-full bg-secondary" disabled={!connected} aria-label={muted ? labels.unmute : labels.mute} aria-pressed={!muted} aria-disabled={muted && voicePolicy?.ownMuted || undefined}
-        onClick={toggleMute}>{muted ? <MicOff size={17} /> : <Mic size={17} />}</button>
+        onClick={toggleMute}>{muted ? <MicOff size={17} /> : <Mic size={17} />}</button>}
       <button type="button" className="grid size-11 place-items-center rounded-full bg-red-600 text-white" aria-label={t("Leave call for me", "Salir solo yo", "Sair apenas eu")}
         onClick={onClose}><Phone size={17} className="rotate-[135deg]" /></button>
     </div>;

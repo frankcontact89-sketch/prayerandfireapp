@@ -22,6 +22,7 @@ test("English → Spanish → Portuguese → English retains QA profile, groups,
     const guest = "10000000-0000-4000-8000-000000000002";
     let groupObserver;
     let groupCall;
+    let rejectActiveGroupConnection;
     let groupJoin = 0;
     let joinedMuted;
     const voiceActions = [];
@@ -70,7 +71,12 @@ test("English → Spanish → Portuguese → English retains QA profile, groups,
             const send = data => socket.send(JSON.stringify(array ? [ref, null, topic, "presence_state", data] :
               { join_ref: ref, ref: null, topic, event: "presence_state", payload: data }));
             if (requestPayload.config.presence.key === "observer:" + uid) groupObserver = send;
-            if (requestPayload.config.presence.key === uid) { groupCall = send; groupJoin++; }
+            if (requestPayload.config.presence.key === uid) {
+              groupCall = send; groupJoin++;
+              rejectActiveGroupConnection = () => socket.send(JSON.stringify(array
+                ? [ref, null, topic, "phx_error", {message:"permission denied"}]
+                : {join_ref:ref,ref:null,topic,event:"phx_error",payload:{message:"permission denied"}}));
+            }
           }
           if (event === "presence" && requestPayload?.event === "track") joinedMuted = requestPayload.payload?.muted;
         }
@@ -242,8 +248,32 @@ test("English → Spanish → Portuguese → English retains QA profile, groups,
     await button("Minimize call").click();
     await shown(button("Return to call"));
     assert.equal(groupJoin, 1, "minimizing in group chat does not rejoin");
-    await button("Leave call for me").click();
     await button("Back").click();
+    await button("Back").click();
+    await page.evaluate(()=>{
+      localStorage.setItem("pf_bible_view","verses");localStorage.setItem("pf_bible_chapter","1");
+      localStorage.setItem("pf_bible_book","0");localStorage.setItem("pf_bible_lang","rvr");
+    });
+    await button("Holy Bible").click();
+    const bible=page.getByRole("heading",{name:"Génesis 2",exact:true});
+    await shown(bible);
+    const noticesBeforeRetry=notices.length;
+    rejectActiveGroupConnection();
+    const retry=button("Retry connection");
+    await shown(retry);
+    assert.equal(groupJoin,1,"terminal failure must not reconnect without a tap");
+    await retry.click();
+    await retry.waitFor({state:"hidden",timeout:7000});
+    await shown(bible);
+    assert.equal(await page.evaluate(()=>localStorage.getItem("pf_bible_chapter")),"1");
+    await page.waitForFunction(()=>!!document.querySelector('[aria-label="Unmute"]:not(:disabled)'));
+    assert.equal(groupJoin,2,"one manual retry creates exactly one subscription");
+    assert.equal(await page.evaluate(()=>window.fixtureMicRequests),0);
+    assert.equal(notices.length,noticesBeforeRetry);
+    await button("Leave call for me").click();
+    await button("Home").click();
+    await button("Community").click();
+    await shown(page.getByText("QA Stable Group",{exact:true}));
     await page.getByRole("button", { name: /24h|Prayer Room/i }).first().click({ timeout: 4000 });
     await button("Start prayer call").click();
     await shown(page.getByText("Prayer in progress", { exact: true }));
