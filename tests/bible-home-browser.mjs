@@ -77,9 +77,9 @@ test("changing app language preserves Bible translation and position; daily cont
     await button("Home").click();
     await shown(prayerCard);
     assert.equal(await prayerCard.innerText(), dailyPrayer, "re-entering Home does not pick a different prayer");
-    for (const [currentProfile, currentLanguage, language, save, home, bible, title, ui, daily, code, cta, audio, jump, toast] of [
-      ["Profile", "Language", "Español", "Save Changes", "Inicio", "Santa Biblia", "Génesis 2", "Traducción Bíblica · RVR", "Diario ES ", "es", "Sala de oración 24 h", "Biblia en audio", "Ir a libro o capítulo", "Idioma guardado"],
-      ["Perfil", "Idioma", "Português", "Guardar Cambios", "Início", "Bíblia Sagrada", "Génesis 2", "Tradução da Bíblia · RVR", "Diário PT ", "pt", "Sala de oração 24 h", "Bíblia em áudio", "Ir para livro ou capítulo", "Idioma salvo"],
+    for (const [currentProfile, currentLanguage, language, save, home, bible, title, ui, daily, code, cta, audio, jump, toast, menu, clear] of [
+      ["Profile", "Language", "Español", "Save Changes", "Inicio", "Santa Biblia", "Génesis 2", "Traducción Bíblica · RVR", "Diario ES ", "es", "Sala de oración 24 h", "Biblia en audio", "Ir a libro o capítulo", "Idioma guardado", "Menú de la Biblia", "Limpiar selección"],
+      ["Perfil", "Idioma", "Português", "Guardar Cambios", "Início", "Bíblia Sagrada", "Génesis 2", "Tradução da Bíblia · RVR", "Diário PT ", "pt", "Sala de oração 24 h", "Bíblia em áudio", "Ir para livro ou capítulo", "Idioma salvo", "Menu da Bíblia", "Limpar seleção"],
     ]) {
       await button(currentProfile).click();
       await page.getByRole("button", { name: new RegExp(`^${currentLanguage} (EN|ES|PT)$`, "i") }).click({ timeout: 7000 });
@@ -91,7 +91,13 @@ test("changing app language preserves Bible translation and position; daily cont
       await openAndCancelPrayer(cta,"Cancelar",code);
       await button(bible).click();
       await shown(page.getByRole("heading", { name: title, exact: true }));
-      await button("Menu").click();
+      await shown(button(menu));
+      await page.locator("p > sup").getByText("1", { exact: true }).first().click();
+      const clearSelection = button(clear);
+      await shown(clearSelection);
+      await clearSelection.click();
+      await clearSelection.waitFor({ state: "hidden" });
+      await button(menu).click();
       await shown(button(ui));
       await shown(button(audio));
       await shown(button(jump));

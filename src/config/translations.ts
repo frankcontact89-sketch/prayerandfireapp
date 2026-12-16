@@ -370,6 +370,8 @@ export const translations: Record<string, Record<string, string>> = {
     // Bible
     holy_bible: "Holy Bible",
     bible_search: "Search the Bible",
+    bible_action_menu: "Menu",
+    bible_clear_selection: "Clear selection",
     bible_search_verses: "Search verses…",
     bible_translation: "Bible Translation",
     bible_reading_settings: "Reading Settings",
@@ -777,6 +779,8 @@ export const translations: Record<string, Record<string, string>> = {
     // Bible
     holy_bible: "Santa Biblia",
     bible_search: "Buscar en la Biblia",
+    bible_action_menu: "Menú de la Biblia",
+    bible_clear_selection: "Limpiar selección",
     bible_search_verses: "Buscar versículos…",
     bible_translation: "Traducción Bíblica",
     bible_reading_settings: "Ajustes de Lectura",
@@ -1442,6 +1446,8 @@ export const translations: Record<string, Record<string, string>> = {
     // Bible
     holy_bible: "Bíblia Sagrada",
     bible_search: "Pesquisar na Bíblia",
+    bible_action_menu: "Menu da Bíblia",
+    bible_clear_selection: "Limpar seleção",
     bible_search_verses: "Pesquisar versículos…",
     bible_translation: "Tradução da Bíblia",
     bible_reading_settings: "Configurações de Leitura",

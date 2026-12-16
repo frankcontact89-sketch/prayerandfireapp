@@ -821,7 +821,7 @@ export function BibleScreen({ t, language, initialRef, onInitialRefApplied, onEx
             <>
               <button
                 onClick={() => setView("search")}
-                aria-label="Search"
+                aria-label={tr("bible_search", "Search the Bible")}
                 className="text-[#E5BB70] min-w-[44px] min-h-[44px] flex items-center justify-center -m-2"
               >
                 <Search className="w-5 h-5" />
@@ -829,11 +829,11 @@ export function BibleScreen({ t, language, initialRef, onInitialRefApplied, onEx
             </>
           )}
 
-          <button onClick={() => setShowReaderSettings(true)} className="text-[#E5BB70]">
+          <button onClick={() => setShowReaderSettings(true)} aria-label={tr("bible_reading_settings", "Reading Settings")} className="text-[#E5BB70]">
             <Type className="w-5 h-5" />
           </button>
 
-          <button onClick={() => setMode(isDay ? "night" : "day")} className="text-[#E5BB70]">
+          <button onClick={() => setMode(isDay ? "night" : "day")} aria-label={isDay ? tr("dark_mode", "Dark Mode") : tr("light_mode", "Light Mode")} className="text-[#E5BB70]">
             {isDay ? <Moon className="w-5 h-5" /> : <Sun className="w-5 h-5" />}
           </button>
 
@@ -848,7 +848,7 @@ export function BibleScreen({ t, language, initialRef, onInitialRefApplied, onEx
           {view === "verses" && (
             <button
               onClick={() => setShowReaderSettings(true)}
-              aria-label="Audio"
+              aria-label={tr("bible_audio", "Audio Bible")}
               className="text-[#E5BB70]"
             >
               <Headphones className="w-5 h-5" />
@@ -989,7 +989,7 @@ export function BibleScreen({ t, language, initialRef, onInitialRefApplied, onEx
                 <button
                   onClick={() => setShowBibleMenu(true)}
                   className="text-[#E5BB70] shrink-0 min-w-[44px] min-h-[44px] flex items-center justify-center -mr-2"
-                  aria-label="Menu"
+                  aria-label={tr("bible_action_menu", "Menu")}
                 >
                   <Menu className="w-6 h-6" />
                 </button>
@@ -1502,7 +1502,7 @@ export function BibleScreen({ t, language, initialRef, onInitialRefApplied, onEx
                 <button
                   onClick={clearSelection}
                   className="text-[#E5BB70] min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-end"
-                  aria-label="Clear selection"
+                  aria-label={tr("bible_clear_selection", "Clear selection")}
                 >
                   <X className="w-5 h-5" />
                 </button>
