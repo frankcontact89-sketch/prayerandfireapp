@@ -15,6 +15,8 @@ const { JSDOM } = require("jsdom");
 const session = "fixture-supabase-access-token";
 const appUser = "fixture-app-user";
 const student = "fixture-student";
+const otherAppUser = "fixture-other-app-user";
+const otherSession = "fixture-other-access-token";
 const course = { id: "fixture-course", slug: "fixture-only", title: "Fixture course", description: null, total_lessons: 2, is_published: true };
 const lesson = (number, title) => ({
   id: `00000000-0000-4000-8000-00000000000${number}`, course_id: course.id, lesson_number: number, title,
@@ -70,7 +72,7 @@ runInNewContext(stripTypeScriptTypes(source.replace(/^import .*;$/m, "")), {
   console,
   Deno: { serve: fn => { handle = fn; }, env: { get: name => name } },
   createClient: url => url === appUrl ? {
-    auth: { getUser: async token => ({ data: { user: token === session ? { id: appUser } : null } }) },
+    auth: { getUser: async token => ({ data: { user: token === session ? { id: appUser } : token === otherSession ? { id: otherAppUser } : null } }) },
   } : mockDb,
 });
 
@@ -129,12 +131,30 @@ test("Academy app opens and navigates linked enrollment, resolves media and relo
   }
 
   let ui;
+  let holdMedia = null;
+  function makeMediaHold() {
+    let notify, release;
+    const ready = new Promise(resolve => { notify = resolve; });
+    const gate = new Promise(resolve => { release = resolve; });
+    return { ready, notify, gate, release };
+  }
   try {
     globalThis.window = dom.window;
     globalThis.document = dom.window.document;
-    globalThis.fetch = (path, init) => {
+    globalThis.fixtureAcademySession = { user: { id: appUser }, access_token: session };
+    globalThis.fetch = async (path, init) => {
       assert.equal(String(path), url, "Only the independent, allowlisted bridge is called");
-      assert.equal(init.headers.Authorization, auth.Authorization, "Uses the existing app session");
+      assert.equal(init.headers.Authorization, "Bearer " + globalThis.fixtureAcademySession.access_token);
+      const action = init.body ? JSON.parse(init.body).action : undefined;
+      if (action === "lesson_content" && holdMedia) {
+        const hold = holdMedia;
+        holdMedia = null;
+        const snapshot = await request(path, init);
+        hold.notify();
+        // Intentionally emulate a response already queued before cancellation.
+        await hold.gate;
+        return snapshot;
+      }
       return request(path, init);
     };
     const outfile = join(dir, "academy.cjs");
@@ -153,12 +173,12 @@ test("Academy app opens and navigates linked enrollment, resolves media and relo
         plugin.onResolve({ filter: /^@\/integrations\/supabase\/client$/ }, () => ({ path: "fixture", namespace: "test-auth" }));
         plugin.onLoad({ filter: /.*/, namespace: "test-auth" }, () => ({ contents: `
           export const supabase = { auth: {
-            getSession: async () => ({data:{session:{access_token:${JSON.stringify(session)}}}}),
-            getUser: async () => ({data:{user:{id:${JSON.stringify(appUser)}}}}),
+            getSession: async () => ({data:{session:globalThis.fixtureAcademySession}}),
+            getUser: async () => ({data:{user:globalThis.fixtureAcademySession?.user ?? null}}),
             onAuthStateChange: callback => {
               const listeners = globalThis.fixtureAcademyAuth ||= new Set();
               listeners.add(callback);
-              callback("INITIAL_SESSION", {user:{id:${JSON.stringify(appUser)}}});
+              callback("INITIAL_SESSION", globalThis.fixtureAcademySession);
               return {data:{subscription:{unsubscribe(){listeners.delete(callback)}}}};
             }
           }};
@@ -196,6 +216,50 @@ test("Academy app opens and navigates linked enrollment, resolves media and relo
     (await button("Previous lesson")).click();
     await until(() => document.body.textContent.includes("0:31"), "Saved position was not shown on return");
     assert.equal(document.body.textContent.includes("Fixture locked"), false);
+    const activeVideo = await until(() => document.querySelector("video"), "Missing restored video");
+    const originalAttachments = first.attachments;
+    const refresh = () => document.querySelector('button[aria-label="Refresh course and progress"]')?.click();
+    assert.ok(document.querySelector('a[href*="audio.wav"]'));
+    // A lesson can remain unlocked while Academy removes one protected asset.
+    first.attachments = [];
+    refresh();
+    await until(() => !document.querySelector('a[href*="audio.wav"]'), "A removed resource remained visible after a successful course refresh");
+    assert.equal(document.querySelector("video"), activeVideo, "Unchanged playback is not remounted for a media refresh");
+    first.attachments = originalAttachments;
+    refresh();
+    await until(() => document.querySelector('a[href*="audio.wav"]'), "Authorized media did not refresh when restored");
+
+    const held = holdMedia = makeMediaHold();
+    refresh();
+    let captured = false;
+    held.ready.then(() => { captured = true; });
+    await until(() => captured, "The refreshed media request never reached the fixture");
+    enrollment.expires_at = "2000-01-01T00:00:00Z";
+    refresh();
+    await until(() => document.body.textContent.includes("no active Academy enrollment"), "Revocation did not return to the public catalog");
+    held.release();
+    await sleep(40);
+    assert.equal(document.querySelector("video"), null);
+    assert.equal(document.querySelector('a[href*="audio.wav"]'), null);
+    assert.equal(document.body.textContent.includes("Fixture first"), false);
+
+    enrollment.expires_at = null;
+    document.dispatchEvent(new dom.window.Event("visibilitychange"));
+    const enrollmentAction = await until(() => [...document.querySelectorAll("button")].find(el =>
+      el.textContent.includes("Fixture course") || el.textContent.includes("Continue studying")),
+      "The revalidated enrollment did not reopen the course UI");
+    if (enrollmentAction.textContent.includes("Fixture course")) {
+      enrollmentAction.click();
+      (await button("Continue studying")).click();
+    } else enrollmentAction.click();
+    await until(() => document.querySelector("video"), "Revalidated enrollment did not reopen protected media");
+    globalThis.fixtureAcademySession = { user: { id: otherAppUser }, access_token: otherSession };
+    for (const listener of globalThis.fixtureAcademyAuth) listener("SIGNED_IN", globalThis.fixtureAcademySession);
+    await until(() => document.body.textContent.includes("Connect your Academy account"), "Other account did not use its own access");
+    assert.equal(document.querySelector("video"), null);
+    assert.equal(document.querySelector('a[href*="audio.wav"]'), null);
+    assert.equal(document.body.textContent.includes("Fixture first"), false);
+    globalThis.fixtureAcademySession = null;
     for (const listener of globalThis.fixtureAcademyAuth) listener("SIGNED_OUT", null);
     await until(() => !document.querySelector("video") && !document.querySelector('a[href*="audio.wav"]'),
       "Signing out did not clear protected lesson media");
@@ -204,6 +268,7 @@ test("Academy app opens and navigates linked enrollment, resolves media and relo
     dom.window.close();
     globalThis.fetch = originalFetch;
     delete globalThis.fixtureAcademyAuth;
+    delete globalThis.fixtureAcademySession;
     delete globalThis.window;
     delete globalThis.document;
     await rm(dir, { recursive: true, force: true });

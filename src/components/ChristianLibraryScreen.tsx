@@ -202,7 +202,10 @@ export function AbbaAcademyPortalScreen({ onBack, language }: { onBack: () => vo
   const [accountIdCopied, setAccountIdCopied] = useState(false);
   const [savingCompletion, setSavingCompletion] = useState(false);
   const [completionError, setCompletionError] = useState(false);
-  const [lessonContent, setLessonContent] = useState<AcademyLessonContent | null>(null);
+  const [lessonResult, setLessonResult] = useState<{
+    account: string | null; lessonId: string; content: AcademyLessonContent | null;
+  } | null>(null);
+  const [confirmedMediaRevision, setConfirmedMediaRevision] = useState(0);
   const [lessonContentLoading, setLessonContentLoading] = useState(false);
   const [mediaRetry, setMediaRetry] = useState(0);
   const lastPositionSent = useRef<Record<string, number>>({});
@@ -248,6 +251,9 @@ export function AbbaAcademyPortalScreen({ onBack, language }: { onBack: () => vo
     }
     const controller = new AbortController();
     accessRequest.current = controller;
+    // A pending media response belongs to the previous authorization check.
+    // Keep already-mounted media until the latest check confirms or denies access.
+    contentRequest.current?.abort();
     // Keep the current authorized lesson visible during routine refreshes.
     // Account changes explicitly clear access in the auth listener below.
     setLoading(true);
@@ -255,6 +261,7 @@ export function AbbaAcademyPortalScreen({ onBack, language }: { onBack: () => vo
       .then((value) => {
         if (controller.signal.aborted) return;
         setAccess(value);
+        if (value.status === "enrolled") setConfirmedMediaRevision(n => n + 1);
         // Keep the current lesson open when a background refresh returns it.
         // Clear selection immediately if enrollment or lesson access was revoked.
         setSelectedLesson((previous) => previous && value.status === "enrolled" &&
@@ -296,7 +303,7 @@ export function AbbaAcademyPortalScreen({ onBack, language }: { onBack: () => vo
       accessRequest.current?.abort();
       contentRequest.current?.abort();
       lastPositionSent.current = {};
-      setLessonContent(null);
+      setLessonResult(null);
       setLessonContentLoading(false);
       setAccess({ status: "unavailable" });
       setSelectedCourse(null);
@@ -331,25 +338,40 @@ export function AbbaAcademyPortalScreen({ onBack, language }: { onBack: () => vo
     };
   }, []);
 
+  const authorizedLessonId = access.status === "enrolled" && selectedLesson &&
+    access.lessons.some(lesson => lesson.id === selectedLesson) ? selectedLesson : null;
+
   useEffect(() => {
     const controller = new AbortController();
     contentRequest.current = controller;
-    setLessonContent(null);
-    if (access.status !== "enrolled" || !selectedLesson ||
-        !access.lessons.some(lesson => lesson.id === selectedLesson)) {
+    const owner = academyAccount.current;
+    if (!authorizedLessonId || owner === null) {
+      setLessonResult(null);
       setLessonContentLoading(false);
       return () => controller.abort();
     }
     setLessonContentLoading(true);
-    getAcademyLessonContent(selectedLesson, controller.signal)
+    getAcademyLessonContent(authorizedLessonId, controller.signal)
       .then(content => {
-        if (!controller.signal.aborted) setLessonContent(content);
+        if (!controller.signal.aborted && academyAccount.current === owner) {
+          setLessonResult({ account: owner, lessonId: authorizedLessonId, content });
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted && academyAccount.current === owner) {
+          setLessonResult({ account: owner, lessonId: authorizedLessonId, content: null });
+        }
       })
       .finally(() => {
-        if (!controller.signal.aborted) setLessonContentLoading(false);
+        if (!controller.signal.aborted && academyAccount.current === owner) setLessonContentLoading(false);
       });
     return () => controller.abort();
-  }, [selectedLesson, access.status, mediaRetry]);
+  }, [authorizedLessonId, confirmedMediaRevision, mediaRetry]);
+
+  // Keep the same video element during a routine refresh, but never use
+  // another lesson's or account's media while the next request is pending.
+  const lessonContent = lessonResult?.account === academyAccount.current &&
+    lessonResult?.lessonId === authorizedLessonId ? lessonResult.content : null;
 
   const enrolled = access.status === "enrolled";
   const courses = access.status === "unavailable" ? [] : access.courses;
@@ -614,7 +636,7 @@ export function AbbaAcademyPortalScreen({ onBack, language }: { onBack: () => vo
                       </button>}
                     </nav>
                     <section className="mt-5 space-y-4" aria-label={L(language, "Lesson media", "Material de la lección", "Material da aula")}>
-                      {lessonContentLoading && (
+                      {lessonContentLoading && !lessonContent && (
                         <p role="status" className="text-sm text-slate-300">
                           {L(language, "Loading lesson media…", "Cargando el contenido…", "Carregando o conteúdo…")}
                         </p>
