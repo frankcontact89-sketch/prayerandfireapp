@@ -143,8 +143,9 @@ function DirectMessagesView({ otherId, userId, name, language, onClose, inline =
   };
 
   const conversation = <>
-        <ol {...directPull.bind} className={inline ? "relative min-h-0 flex-1 overflow-y-auto overscroll-contain space-y-2 px-4 py-4" : "relative max-h-[35dvh] overflow-y-auto overscroll-contain space-y-2"}>{(directPull.pull>0||directPull.refreshing)&&<li className="pointer-events-none absolute inset-x-0 top-0 z-10 list-none"><PullRefreshIndicator refreshing={directPull.refreshing} pull={directPull.pull} /></li>}
+        <ol {...directPull.bind} className={inline ? "relative min-h-0 flex-1 overflow-y-auto overscroll-contain space-y-2 px-4 py-4" : "relative max-h-[35dvh] overflow-y-auto overscroll-contain space-y-2"}>
           {messages.map(message => <li key={message.id} className={`whitespace-pre-wrap break-words rounded-xl px-3 py-2 text-sm ${message.sender_id === userId ? "ml-8 bg-primary text-primary-foreground" : "mr-8 bg-secondary"}`}>{message.body}</li>)}
+        {(directPull.pull>0||directPull.refreshing)&&<li className="pointer-events-none absolute inset-x-0 top-0 z-10 list-none !mt-0 !mb-0"><PullRefreshIndicator refreshing={directPull.refreshing} pull={directPull.pull} /></li>}
         </ol>
         {loadingHistory && !loadError && <p role="status" className="px-4 py-2 text-sm text-muted-foreground">{t("Loading messages…", "Cargando mensajes…", "Carregando mensagens…")}</p>}
         {loadError && <div className="flex items-center justify-between gap-2 px-4 py-1">

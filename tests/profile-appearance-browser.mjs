@@ -8,7 +8,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright-core")
 const base = process.env.PF_TEST_URL || "http://127.0.0.1:4177";
 assert.equal(new URL(base).hostname, "127.0.0.1");
 
-test("Profile controls keep accessible contrast on a small iPhone in both themes", async () => {
+test("Profile controls keep contrast in the institutional theme; only Bible can change reading appearance", async () => {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || "/usr/bin/chromium", args: ["--no-sandbox"] });
   try {
     const page = await browser.newPage({ viewport: { width: 375, height: 667 }, timezoneId: "America/New_York", serviceWorkers: "block" });
@@ -20,7 +20,7 @@ test("Profile controls keep accessible contrast on a small iPhone in both themes
     await page.addInitScript(session => {
       if (localStorage.getItem("sb-fixture-auth-token")) return;
       localStorage.setItem("sb-fixture-auth-token", JSON.stringify(session));
-      localStorage.setItem("pf_dark_mode", "true");
+      localStorage.setItem("pf_dark_mode", "false");
     }, session);
     await page.routeWebSocket("**/*", socket => socket.close());
     await page.route("**/*", async route => {
@@ -42,7 +42,8 @@ test("Profile controls keep accessible contrast on a small iPhone in both themes
     await page.goto(base);
     await button("Profile").click({ timeout: 7000 });
     const appearance = page.getByRole("switch", { name: "Dark mode", exact: true });
-    await shown(appearance);
+    assert.equal(await appearance.count(),0);
+    await shown(page.getByRole("button",{name:/^Language EN$/i}));
     await page.getByRole("button", { name: /^Phone & privacy/ }).click({ timeout: 7000 });
     const colorContrast = async locator => locator.evaluate(element => {
       function rgb(color) { return color.match(/[0-9.]+/g)?.slice(0, 3).map(Number); }
@@ -61,19 +62,21 @@ test("Profile controls keep accessible contrast on a small iPhone in both themes
       const fg = luminance(rgb(getComputedStyle(element).color)), bg = luminance(effective);
       return (Math.max(fg,bg)+.05)/(Math.min(fg,bg)+.05);
     });
-    const verify = async (dark) => {
-      assert.equal(await appearance.getAttribute("aria-checked"), String(dark));
-      await page.waitForFunction(dark => document.documentElement.classList.contains("dark") === dark, dark);
-      for (const label of ["Phone & privacy", "Private number", "Find me by phone", "Notifications", "Privacy", "Appearance"]) {
-        const locator = page.getByText(label, { exact: true }).first();
-        await shown(locator);
-        assert.ok(await colorContrast(locator) >= 4.5, label + " contrast in " + (dark ? "dark" : "light"));
-      }
-      assert.equal(await page.locator("body").evaluate(e=>e.scrollWidth<=innerWidth), true);
-    };
-    await verify(true);
-    await appearance.click();
-    await verify(false);
-    assert.equal(await page.evaluate(() => localStorage.getItem("pf_dark_mode")), "false");
+    assert.equal(await page.locator("html").evaluate(e=>e.classList.contains("dark")),true);
+    for (const label of ["Phone & privacy", "Private number", "Find me by phone", "Notifications", "Privacy"]) {
+      const locator = page.getByText(label,{exact:true}).first();
+      await shown(locator);
+      assert.ok(await colorContrast(locator)>=4.5,label);
+    }
+    assert.equal(await page.locator("body").evaluate(e=>e.scrollWidth<=innerWidth),true);
+    await button("Holy Bible").click();
+    const light = button("Light Mode");
+    await light.click({timeout:7000});
+    await shown(button("Dark Mode"));
+    assert.equal(await page.evaluate(()=>localStorage.getItem("pf_bible_mode")),"day");
+    assert.equal(await page.locator("html").evaluate(e=>e.classList.contains("dark")),true);
+    await button("Dark Mode").click();
+    await shown(light);
+    assert.equal(await page.evaluate(()=>localStorage.getItem("pf_bible_mode")),"night");
   } finally { await browser.close(); }
 });

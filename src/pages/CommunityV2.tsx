@@ -146,6 +146,7 @@ export default function CommunityV2(){
  const [directPeer, setDirectPeer] = useState<{id:string;name:string}>();
  const [directThreads, setDirectThreads] = useState<DirectThread[]>([]);
  const [directListError, setDirectListError] = useState(false);
+ const [directListLoading, setDirectListLoading] = useState(true);
  const { people: contacts, loading: contactsLoading, failed: contactsFailed } = useContactSearch(contactQuery, newConversation);
  const [communityMenu, setCommunityMenu] = useState(false);
  const [discoverOpen, setDiscoverOpen] = useState(false);
@@ -472,6 +473,8 @@ export default function CommunityV2(){
    if(!user){inboxCache=null;setAccess("none");return}
    inboxUid.current=user.id;
    const cached=inboxCache;
+   setDirectListError(false);
+   setDirectListLoading(!(cached?.uid===user.id&&Date.now()-cached.stamp<inboxTtl));
    if(cached?.uid===user.id&&Date.now()-cached.stamp<inboxTtl){
     setGroups(cached.groups);setDirectThreads(cached.direct);setListLoading(false);
    }else{inboxCache=null;setGroups([]);setDirectThreads([]);setListLoading(true)}
@@ -496,6 +499,7 @@ export default function CommunityV2(){
    authEpoch+=1;inboxUid.current=null;inboxCache=null;groupMemory.current.clear();
    setGroupDrafts({});
    groupFetchSeq.current+=1;directFetchSeq.current+=1;messageLoadSeq.current+=1;
+   setDirectListError(false);setDirectListLoading(true);
    setMe(null);setGroups([]);setDirectThreads([]);setSelected(null);setDirectPeer(undefined);setMsgs([]);
    setFreshMembership(null);setPendingDeepLink(null);
    setBlocks([]);setStaffRole(null);setCanCreate(false);setNewConversation(false);setContactQuery("");
@@ -510,9 +514,9 @@ export default function CommunityV2(){
 
  useEffect(()=>{
   const uid=me?.id;
-  if(!uid||uid!==inboxUid.current||listLoading||listError||directListError||access!=="approved")return;
+  if(!uid||uid!==inboxUid.current||listLoading||directListLoading||listError||directListError||access!=="approved")return;
   inboxCache={uid,stamp:Date.now(),groups:groups.map(group=>({...group,role:undefined,createdBy:undefined,avatar:undefined,subtitle:group.description||"",preview:undefined})),direct:directThreads.map(thread=>({...thread,avatar_url:null,body:""}))};
- },[access,directListError,directThreads,groups,listError,listLoading,me?.id]);
+ },[access,directListError,directListLoading,directThreads,groups,listError,listLoading,me?.id]);
 
 
  useEffect(()=>{visibleMessageIds.current=msgs.map(m=>m.id)},[msgs]);
@@ -645,6 +649,7 @@ export default function CommunityV2(){
   const {data,error} = await supabase.rpc("community_direct_threads");
   if(inboxUid.current!==uid||directFetchSeq.current!==seq)return;
   setDirectListError(!!error);
+  setDirectListLoading(false);
   if(data) setDirectThreads(data);
  }),[]);
  const refreshDirectThreads=useCallback((join=false)=>{const uid=inboxUid.current;return uid?readDirectThreads(uid,join):Promise.resolve()},[readDirectThreads]);
@@ -1387,7 +1392,7 @@ export default function CommunityV2(){
 
   {chatSearch&&<div className="shrink-0 border-b border-border bg-background px-3 py-2"><div className="h-11 rounded-xl bg-secondary text-foreground border border-border px-3 flex items-center gap-2"><Search className="w-4 h-4 text-zinc-500"/><input autoFocus value={csq} onChange={e=>setCsq(e.target.value)} placeholder={searchMessagesLabel} className="flex-1 bg-transparent outline-none text-sm min-w-0"/><button onClick={()=>{setChatSearch(false);setCsq("")}} aria-label={t.cancel}><X className="w-4 h-4"/></button></div></div>}
   {pinned.length>0&&<div className="shrink-0 px-3 py-2 bg-zinc-950 border-b border-white/10 space-y-1.5">{pinned.slice(0,3).map(p=><div key={p.id} className="flex items-center gap-2"><button onClick={()=>jumpToMsg(p.id)} className="flex-1 min-w-0 flex items-center gap-2 text-left"><Pin className="w-4 h-4 text-[#E5BB70] shrink-0"/><span className="flex-1 min-w-0 truncate text-xs"><b className="text-[#E7BC7B]">{pinnedLabel}</b> <span className="text-zinc-300">{replyPreview(p)}</span></span></button>{canManageGroup(selected)&&<button onClick={()=>togglePin(p)} aria-label={unpinLabel} className="w-7 h-7 rounded-full bg-zinc-900 grid place-items-center shrink-0"><PinOff className="w-3.5 h-3.5 text-zinc-400"/></button>}</div>)}</div>}
-  <main ref={groupScroll} {...groupPull.bind} className="relative flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 pt-3 pb-6 space-y-3.5" style={chatBackgroundStyle}>{(groupPull.pull>0||groupPull.refreshing)&&<div className="pointer-events-none absolute inset-x-0 top-0 z-10 list-none"><PullRefreshIndicator refreshing={groupPull.refreshing} pull={groupPull.pull} /></div>}
+  <main ref={groupScroll} {...groupPull.bind} className="relative flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 pt-3 pb-6 space-y-3.5" style={chatBackgroundStyle}>
     {chatSearch&&chatSearchTerm&&chatMessages.length===0&&<p role="status" className="py-7 text-center text-sm text-muted-foreground">{L("No matching messages in this chat.","No hay mensajes que coincidan en este chat.","Nenhuma mensagem correspondente nesta conversa.")}</p>}
     {chatMessages.map((m,mi,arr)=>{
      const s=senders[m.sender_id]||(m.sender_id===me?.id?{name:me?.name,avatar:me?.avatar}:undefined);
@@ -1456,7 +1461,8 @@ export default function CommunityV2(){
     </React.Fragment>;
    })}
    <div ref={end} className="h-4" aria-hidden="true"/>
-  </main>
+  {(groupPull.pull>0||groupPull.refreshing)&&<div className="pointer-events-none absolute inset-x-0 top-0 z-10 list-none !mt-0 !mb-0"><PullRefreshIndicator refreshing={groupPull.refreshing} pull={groupPull.pull} /></div>}
+        </main>
   {Object.keys(typing).length>0&&<div className="shrink-0 px-4 pb-1 text-[11px] text-[#E7BC7B]">{Object.keys(typing).length===1?`${Object.values(typing)[0].name||t.member} ${typingLabel}`:typingManyLabel}</div>}
   <div className="shrink-0 border-t border-border bg-background text-foreground px-2 pt-2 pb-[max(8px,env(safe-area-inset-bottom))]">
    {mentionOptions.length>0&&<div className="mb-2 rounded-2xl bg-card border border-border overflow-hidden">{mentionOptions.map(p=><button key={p.id} onClick={()=>pickMention(p)} className="w-full px-3 py-2.5 flex items-center gap-2 text-left border-b border-border last:border-0"><span className="w-7 h-7 rounded-full bg-secondary grid place-items-center text-[#E5BB70] text-xs font-black overflow-hidden">{p.avatar?<img src={p.avatar} alt="" className="w-full h-full object-cover"/>:p.name[0]?.toUpperCase()}</span><span className="text-sm truncate">{p.name}</span></button>)}</div>}
@@ -1638,7 +1644,7 @@ export default function CommunityV2(){
  {([["all",L("All","Todos","Todas")],["unread",L("Unread","No leídos","Não lidas")],["groups",L("Groups","Grupos","Grupos")]] as const).map(([key,label])=><button key={key} type="button" aria-pressed={filter===key} onClick={()=>setFilter(key)} className={`min-h-11 shrink-0 whitespace-nowrap rounded-full border px-3 text-sm font-medium ${filter===key?"border-[#D5AD6C]/50 bg-[#5C061F] text-[#FFE6B2]":"border-border bg-secondary text-foreground"}`}>{label}</button>)}
  </div>}
  {!showArchived&&<button type="button" onClick={()=>setShowArchived(true)} className="flex min-h-11 w-full items-center gap-2 px-1 text-sm text-muted-foreground"><FileText className="size-4"/>{archivedLabel}<ChevronRight className="ml-auto size-4"/></button>}
- </div><div {...listPull.bind} className="relative flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 pb-8">{(listPull.pull>0||listPull.refreshing)&&<div className="pointer-events-none absolute inset-x-0 top-0 z-10 list-none"><PullRefreshIndicator refreshing={listPull.refreshing} pull={listPull.pull} /></div>}{listLoading&&unifiedChats.length===0?<div className="py-20 text-center text-muted-foreground text-sm">{t.loading}</div>:listError&&unifiedChats.length===0?<div className="py-20 text-center px-8"><p className="text-sm text-muted-foreground">{t.loadError}</p><button onClick={()=>me&&loadGroups(me.id)} className="mt-4 h-11 px-6 rounded-2xl bg-[#5C061F] text-[#FFE6B2] font-black">{t.retry}</button></div>:unifiedChats.length===0?<div className="py-20 text-center px-8"><div className="w-16 h-16 rounded-full bg-[#5C061F]/30 text-[#E5BB70] grid place-items-center mx-auto mb-4"><Users className="w-7 h-7"/></div><h2 className="font-bold text-lg">{q.trim()?t.noResults:showArchived?L("No archived chats","No hay chats archivados","Nenhuma conversa arquivada"):filter!=="all"?L("No chats in this filter","No hay chats en este filtro","Nenhuma conversa neste filtro"):t.empty}</h2>{!q.trim()&&!showArchived&&filter==="all"&&!canCreate&&<p className="text-sm text-muted-foreground mt-2">{t.onlyAdminsCreate}</p>}</div>:unifiedChats.map(chat=>chat.type==="direct"?<div key={`direct:${chat.thread.id}`} className="border-b border-border"><div className="flex items-center gap-1"><button type="button"
+ </div><div {...listPull.bind} className="relative flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 pb-8">{(listPull.pull>0||listPull.refreshing)&&<div className="pointer-events-none absolute inset-x-0 top-0 z-10 list-none"><PullRefreshIndicator refreshing={listPull.refreshing} pull={listPull.pull} /></div>}{(listLoading||directListLoading)&&unifiedChats.length===0?<div className="py-20 text-center text-muted-foreground text-sm">{t.loading}</div>:(listError||directListError)&&unifiedChats.length===0?<div className="py-20 text-center px-8"><p className="text-sm text-muted-foreground">{t.loadError}</p><button onClick={()=>{if(me)void Promise.all([loadGroups(me.id,true),refreshDirectThreads(true)])}} className="mt-4 h-11 px-6 rounded-2xl bg-[#5C061F] text-[#FFE6B2] font-black">{t.retry}</button></div>:unifiedChats.length===0?<div className="py-20 text-center px-8"><div className="w-16 h-16 rounded-full bg-[#5C061F]/30 text-[#E5BB70] grid place-items-center mx-auto mb-4"><Users className="w-7 h-7"/></div><h2 className="font-bold text-lg">{q.trim()?t.noResults:showArchived?L("No archived chats","No hay chats archivados","Nenhuma conversa arquivada"):filter!=="all"?L("No chats in this filter","No hay chats en este filtro","Nenhuma conversa neste filtro"):t.empty}</h2>{!q.trim()&&!showArchived&&filter==="all"&&!canCreate&&<p className="text-sm text-muted-foreground mt-2">{t.onlyAdminsCreate}</p>}</div>:unifiedChats.map(chat=>chat.type==="direct"?<div key={`direct:${chat.thread.id}`} className="border-b border-border"><div className="flex items-center gap-1"><button type="button"
  onClick={()=>setDirectPeer({id:chat.thread.id,name:chat.thread.username||t.member})}
  className="flex min-h-[76px] min-w-0 flex-1 items-center gap-3 rounded-lg px-2 text-left active:bg-accent">
  <span className="grid size-14 shrink-0 place-items-center overflow-hidden rounded-full bg-primary text-primary-foreground">{chat.thread.avatar_url?<img src={chat.thread.avatar_url} alt="" className="size-full object-cover"/>:(chat.thread.username||t.member).slice(0,1).toUpperCase()}</span>

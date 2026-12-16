@@ -178,3 +178,16 @@ All colors MUST be HSL.
     @apply text-foreground;
   }
 }
+
+/* Press feedback doesn't change layout, labels, or the action behind each button. */
+button:not(:disabled):not([aria-disabled="true"]):active {
+  scale: .98;
+}
+@media (prefers-reduced-motion: reduce) {
+  button:not(:disabled):not([aria-disabled="true"]):active {
+    scale: 1;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  button:not([class*="transition"]) { transition: scale 90ms ease-out; }
+}

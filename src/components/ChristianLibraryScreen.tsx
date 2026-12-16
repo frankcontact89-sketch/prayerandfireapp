@@ -92,8 +92,9 @@ export function ChristianLibraryScreen({ onBack, language, onOpenArticle, onNavi
 
   return (
     <SimpleScreen adaptive title={title} icon={<LibraryIcon className="w-6 h-6" />} onBack={onBack}>
-      <div {...libraryPull.bind} className="relative space-y-6">
+      <div {...libraryPull.bind} className="relative">
         <PullRefreshIndicator refreshing={libraryPull.refreshing} pull={libraryPull.pull} />
+        <div className="space-y-6">
         {/* Keep the original Prayer & Fire burgundy/gold theme; ABBA blue applies only inside its portal. */}
         <section aria-label="ABBA Academy" className="rounded-xl border border-[#681B3D]/25 bg-white p-4 dark:border-[#E5BB70]/30 dark:bg-[#220D19]/70">
           <div className="flex items-start gap-3">
@@ -202,6 +203,7 @@ export function ChristianLibraryScreen({ onBack, language, onOpenArticle, onNavi
             </section>
           );
         })}
+        </div>
       </div>
     </SimpleScreen>
   );

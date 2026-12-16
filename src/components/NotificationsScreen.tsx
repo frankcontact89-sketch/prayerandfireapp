@@ -178,8 +178,9 @@ export function NotificationsScreen({ t, onBack }: NotificationsScreenProps) {
   if (loading) return <div className="max-w-2xl mx-auto p-6"><div className="text-center text-muted-foreground">{t("loading")}</div></div>;
 
   return (
-    <div {...bind} className="relative max-w-2xl mx-auto p-6 space-y-4">
+    <div {...bind} className="relative max-w-2xl mx-auto p-6">
       <PullRefreshIndicator refreshing={refreshing} pull={pull} />
+      <div className="space-y-4">
       <div className="flex items-center justify-between mb-6">
         <div className="flex items-center gap-4">
           <button onClick={onBack} aria-label={t("back")} className="text-primary hover:text-primary/80 transition-colors p-2 -ml-2"><ArrowLeft className="w-6 h-6" /></button>
@@ -207,6 +208,7 @@ export function NotificationsScreen({ t, onBack }: NotificationsScreenProps) {
           ))}
         </div>
       )}
+      </div>
     </div>
   );
 }

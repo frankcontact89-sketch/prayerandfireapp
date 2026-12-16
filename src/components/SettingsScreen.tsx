@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Bell, Camera, Scale, LogOut, Languages, Moon, Sun, Trash2, Upload, User as UserIcon } from "lucide-react";
+import { Bell, Camera, Scale, LogOut, Languages, Trash2, Upload, User as UserIcon } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
@@ -28,8 +28,6 @@ interface SettingsScreenProps {
   onLegalClick: () => void;
   onSignOut: () => void;
   onEditProfileClick?: () => void;
-  isDarkMode: boolean;
-  onToggleDarkMode: () => void;
   isGuest?: boolean;
   onProfileUpdated?: (avatarUrl: string | null) => void;
 }
@@ -46,8 +44,6 @@ export function SettingsScreen({
   userName,
   userEmail,
   onProfileUpdated,
-  isDarkMode,
-  onToggleDarkMode,
   isGuest,
 }: SettingsScreenProps) {
   const { toast } = useToast();
@@ -558,16 +554,6 @@ export function SettingsScreen({
       )}
 
       <div className="space-y-2">
-        <button type="button" role="switch" aria-checked={isDarkMode}
-          aria-label={L(language, "Dark mode", "Modo oscuro", "Modo escuro")}
-          onClick={onToggleDarkMode}
-          className="flex min-h-[68px] w-full items-center gap-3 rounded-xl border border-[#D3AA67]/20 bg-card px-4 py-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-          {isDarkMode ? <Moon aria-hidden="true" className="size-6 shrink-0 text-[#D3AA67]" /> : <Sun aria-hidden="true" className="size-6 shrink-0 text-primary" />}
-          <span className="flex-1">
-            <span className="block text-sm font-semibold text-card-foreground">{L(language, "Appearance", "Apariencia", "Aparência")}</span>
-            <span className="block text-xs text-muted-foreground">{isDarkMode ? L(language, "Dark", "Oscuro", "Escuro") : L(language, "Light", "Claro", "Claro")}</span>
-          </span>
-        </button>
         <button onClick={setLanguage} className="w-full bg-card border border-[#D3AA67]/20 rounded-xl px-4 py-3 min-h-[68px] text-left flex items-center gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D3AA67]">
           <Languages className="w-6 h-6 shrink-0 text-[#D3AA67]" />
           <span className="flex-1"><span className="block text-sm font-semibold text-card-foreground">{t("language")}</span><span className="block text-xs text-muted-foreground uppercase">{language || "EN"}</span></span>

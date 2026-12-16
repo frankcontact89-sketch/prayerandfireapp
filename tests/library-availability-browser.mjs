@@ -111,9 +111,11 @@ test("Academy and articles stay available while optional counts stall; article f
     finishCounts();
     await page.waitForFunction(() => !document.body.innerText.includes("Cargando la biblioteca"));
     await page.waitForTimeout(250);
+    const originalY=(await academy.boundingBox()).y;
     await pullDown(academy);
     for (let i=0;i<50 && listReads<2;i++) await page.waitForTimeout(30);
     assert.equal(listReads,2);
+    assert.equal((await academy.boundingBox()).y,originalY,"refresh must not move the visible Library");
     assert.equal(await existing.count(),1,"article stays visible during the pending GET");
     await pullDown(academy);
     await page.waitForTimeout(130);

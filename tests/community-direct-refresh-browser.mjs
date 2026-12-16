@@ -20,6 +20,7 @@ test("Community private chat serializes reconnect refreshes and retains confirme
   });
   const first = deferred(), second = deferred();
   const firstStarted = deferred(), secondStarted = deferred();
+  const inbox = deferred(), inboxStarted = deferred();
   const secondDone = deferred(), receiptReply = deferred();
   try {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
@@ -88,6 +89,7 @@ test("Community private chat serializes reconnect refreshes and retains confirme
           return route.fulfill({ status: 204, headers });
         }
       }
+      if(path==="community_direct_threads"){ inboxStarted.release(); await inbox.pending; }
       const rows = {
         user,
         profiles: [{ id: uid, username: "QA profile", email: user.email, avatar_url: null }],
@@ -100,6 +102,10 @@ test("Community private chat serializes reconnect refreshes and retains confirme
     });
     await page.goto(base);
     await page.getByRole("button", { name: "Community", exact: true }).click({ timeout: 8000 });
+    await inboxStarted.pending;
+    await page.waitForTimeout(180);
+    assert.equal(await page.getByText("No chats yet",{exact:true}).count(),0,"partial list must never announce that there are no chats");
+    inbox.release();
     const options = page.getByRole("button", { name: "Chat options", exact: true });
     await options.click({ timeout: 8000 });
     assert.equal(await page.getByRole("button", { name: /favorite/i }).count(), 0);
@@ -144,6 +150,7 @@ test("Community private chat serializes reconnect refreshes and retains confirme
     assert.equal(peak,1,"the read receipt does not cause parallel history reads");
     receiptReply.release();
   } finally {
+    inbox.release();
     first.release();
     second.release();
     receiptReply.release();

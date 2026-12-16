@@ -415,11 +415,6 @@ export default function Index() {
 
   const { language, setLanguage } = useAppLanguage();
 
-  const [isDarkMode, setIsDarkMode] = useState(() => {
-    const saved = localStorage.getItem("pf_dark_mode");
-    return saved === "true" || saved === null;
-  });
-
   const [loading, setLoading] = useState(true);
   const [authRestoreFailed, setAuthRestoreFailed] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -447,19 +442,9 @@ export default function Index() {
     setAvatarUrl(nextAvatar);
   }, []);
 
-  useEffect(() => {
-    document.documentElement.classList.toggle("dark", isDarkMode);
-  }, [isDarkMode]);
-
   const t = (key: keyof typeof translations.en): string => {
     const safeLanguage = (translations as any)[language] ? language : "en";
     return (translations as any)[safeLanguage]?.[key] || translations.en[key] || String(key);
-  };
-
-  const toggleDarkMode = () => {
-    const newMode = !isDarkMode;
-    setIsDarkMode(newMode);
-    localStorage.setItem("pf_dark_mode", String(newMode));
   };
 
   useEffect(() => {
@@ -718,8 +703,6 @@ export default function Index() {
             onNotificationsClick={openNotifications}
             onLegalClick={() => setPage("legal")}
             onProfileUpdated={updateHeaderAvatar}
-            isDarkMode={isDarkMode}
-            onToggleDarkMode={toggleDarkMode}
             onSignOut={async () => {
               try {
                 await releaseThisDeviceBeforeSignOut().catch(() => {});

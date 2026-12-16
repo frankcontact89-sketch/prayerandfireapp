@@ -51,11 +51,13 @@ test("Notifications pull retains the existing list and joins the pending read",a
     const old=page.getByText("Existing notification",{exact:true});
     await old.waitFor();
     const heading=page.getByRole("heading",{name:/Notifications/});
+    const originalY=(await heading.boundingBox()).y;
     await pullDown(heading);
     await pullDown(heading);
     for(let i=0;i<50&&listReads<2;i++)await page.waitForTimeout(30);
     assert.equal(listReads,2);
     assert.ok(await old.isVisible());
+    assert.equal((await heading.boundingBox()).y,originalY,"refresh must not move visible notifications");
     release();
     await page.getByText("Updated notification",{exact:true}).waitFor();
     assert.equal(listReads,2);
