@@ -64,6 +64,34 @@ test("Academy and articles stay available while optional counts stall; article f
     await page.goto(base);
     await page.getByRole("button",{name:"Biblioteca",exact:true}).click({timeout:6000});
     await page.getByRole("button",{name:"Entrar a ABBA Academy",exact:true}).waitFor({timeout:5500});
+    const academy = page.getByRole("region", {name:"ABBA Academy"});
+    const contrast = async locator => locator.evaluate(el => {
+      const parse = css => css.match(/[\d.]+/g).map(Number);
+      const composite = (front, back) => back.map((c, i) => front[i] * (front[3] ?? 1) + c * (1 - (front[3] ?? 1)));
+      const ancestors = [];
+      for (let node = el; node; node = node.parentElement) ancestors.unshift(node);
+      const bg = ancestors.reduce((back, node) => composite(parse(getComputedStyle(node).backgroundColor), back), [255,255,255]);
+      const fg = composite(parse(getComputedStyle(el).color), bg);
+      const luminance = rgb => rgb.map(v => v/255).map(v => v <= 0.04045 ? v/12.92 : ((v+0.055)/1.055) ** 2.4)
+        .reduce((sum, v, i) => sum + v * [0.2126,0.7152,0.0722][i], 0);
+      const [low, high] = [luminance(fg), luminance(bg)].sort((a,b) => a-b);
+      return (high+0.05)/(low+0.05);
+    });
+    const contrastChecks = [
+      ["enrollment note", academy.getByText(/El acceso a las clases privadas/)],
+      ["Academy button", academy.getByRole("button", {name:"Entrar a ABBA Academy"})],
+    ];
+    for (const dark of [false, true]) {
+      await page.evaluate(on => document.documentElement.classList.toggle("dark", on), dark);
+      for (const [label, locator] of contrastChecks) {
+        const measured = await contrast(locator);
+        assert.ok(measured >= 4.5, `${label} ${dark ? "dark" : "light"} mode contrast: ${measured.toFixed(2)}:1`);
+        console.log(`ABBA ${label}, ${dark ? "dark" : "light"}: ${measured.toFixed(2)}:1`);
+      }
+    }
+    await page.evaluate(() => document.documentElement.classList.remove("dark"));
+    const academyTarget = await contrastChecks[1][1].boundingBox();
+    assert.ok(academyTarget && academyTarget.height >= 44 && academyTarget.x + academyTarget.width <= 320);
     await page.getByRole("button",{name:"Una vida de oración",exact:true}).click({timeout:5500});
     assert.equal(openedAtLeastOnce,true);
     await page.getByRole("alert").getByText("No se pudo cargar este artículo.").waitFor({timeout:6000});

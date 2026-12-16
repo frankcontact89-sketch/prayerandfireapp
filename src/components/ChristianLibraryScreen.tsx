@@ -79,23 +79,23 @@ export function ChristianLibraryScreen({ onBack, language, onOpenArticle, onNavi
     <SimpleScreen adaptive title={title} icon={<LibraryIcon className="w-6 h-6" />} onBack={onBack}>
       <div className="space-y-6">
         {/* Keep the original Prayer & Fire burgundy/gold theme; ABBA blue applies only inside its portal. */}
-        <section aria-label="ABBA Academy" className="rounded-xl border border-[#E5BB70]/30 bg-[#220D19]/70 p-4">
+        <section aria-label="ABBA Academy" className="rounded-xl border border-[#681B3D]/25 bg-white p-4 dark:border-[#E5BB70]/30 dark:bg-[#220D19]/70">
           <div className="flex items-start gap-3">
             <img src="/abba-academy-official-logo.webp" width={320} height={213} alt="" className="w-16 shrink-0 rounded-md" />
             <div className="min-w-0">
-              <h2 className="font-semibold text-white">ABBA Academy</h2>
-              <p className="mt-1 text-sm text-slate-300">
+              <h2 className="font-semibold text-[#461328] dark:text-white">ABBA Academy</h2>
+              <p className="mt-1 text-sm text-slate-700 dark:text-slate-300">
                 {L(language,
                   "Explore ABBA Academy and its biblical training programs.",
                   "Conoce ABBA Academy y sus programas de formación bíblica.",
                   "Conheça a ABBA Academy e seus programas de formação bíblica.")}
               </p>
               <button type="button" onClick={() => onNavigate?.("abba-academy")}
-                className="mt-3 inline-flex items-center gap-2 rounded-lg border border-[#E5BB70]/50 px-4 py-2 text-sm font-semibold text-[#E5BB70] hover:bg-[#5C061F]/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E5BB70]">
+                className="mt-3 inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-[#681B3D]/50 px-3 py-2 text-sm font-semibold text-[#681B3D] hover:bg-[#681B3D]/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#681B3D] dark:border-[#E5BB70]/50 dark:text-[#E5BB70] dark:hover:bg-[#5C061F]/60 dark:focus-visible:outline-[#E5BB70]">
                 {L(language, "Open ABBA Academy", "Entrar a ABBA Academy", "Entrar na ABBA Academy")}
-                <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                <ChevronRight className="h-4 w-4 shrink-0" aria-hidden="true" />
               </button>
-              <p className="mt-2 text-xs text-zinc-400">
+              <p className="mt-2 text-xs text-zinc-700 dark:text-zinc-300">
                 {L(language,
                   "Your access to private lessons depends on your Academy enrollment.",
                   "El acceso a las clases privadas depende de tu inscripción en la Academia.",
