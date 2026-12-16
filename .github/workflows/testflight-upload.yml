@@ -213,8 +213,7 @@ jobs:
             const internal=groups.data.filter(row=>row.attributes.isInternalGroup===true);
             if(groups.links?.next || !Array.isArray(groups.data) || groups.data.some(row =>
               typeof row.attributes?.isInternalGroup !== 'boolean' ||
-              (!row.attributes.isInternalGroup && (row.attributes.hasAccessToAllBuilds === true ||
-                (process.env.PF_FULL_RELEASE_CANDIDATE === 'true' && row.attributes.publicLinkEnabled === true)))))
+              (!row.attributes.isInternalGroup && ![false, null, undefined].includes(row.attributes.hasAccessToAllBuilds))))
               throw Error('Cannot verify complete TestFlight group list');
             const target=internal.find(row=>row.id==='5e269b8f-d62e-43a8-b075-a565a7208278');
             if(!target || target.attributes.publicLinkEnabled===true) throw Error('Verified private Team (Expo) group not found');
@@ -965,8 +964,7 @@ jobs:
             const internal=groups.data.filter(row=>row.attributes.isInternalGroup===true);
             if(groups.links?.next || !Array.isArray(groups.data) || groups.data.some(row =>
               typeof row.attributes?.isInternalGroup !== 'boolean' ||
-              (!row.attributes.isInternalGroup && (row.attributes.hasAccessToAllBuilds === true ||
-                (process.env.PF_FULL_RELEASE_CANDIDATE === 'true' && row.attributes.publicLinkEnabled === true)))))
+              (!row.attributes.isInternalGroup && ![false, null, undefined].includes(row.attributes.hasAccessToAllBuilds))))
               throw Error('Cannot verify complete TestFlight group list');
             const target=internal.find(row=>row.id==='5e269b8f-d62e-43a8-b075-a565a7208278');
             if(!target || target.attributes.publicLinkEnabled===true) throw Error('Verified private Team (Expo) group not found');
@@ -1078,6 +1076,21 @@ jobs:
                 if(expected==='APP_STORE_ELIGIBLE' && !full) {
                   console.log(JSON.stringify({build:version,processing:state,audience:'external-preparation',reviewRequested:false}));
                   return;
+                }
+                if(full){
+                  // An existing external invitation link only covers builds explicitly assigned to that group.
+                  // This workflow never assigns any build externally; verify the actual relationships as well.
+                  const groups=await get('/v1/apps/'+app.id+'/betaGroups?limit=100&fields%5BbetaGroups%5D=isInternalGroup,hasAccessToAllBuilds');
+                  if(groups.links?.next || !Array.isArray(groups.data) || groups.data.some(row=>typeof row.attributes?.isInternalGroup!=='boolean'))
+                    throw Error('Cannot verify post-upload beta group inventory');
+                  for(const group of groups.data.filter(row=>!row.attributes.isInternalGroup)){
+                    if(![false, null, undefined].includes(group.attributes.hasAccessToAllBuilds))
+                      throw Error('Unexpected external automatic build access');
+                    const builds=await get('/v1/betaGroups/'+encodeURIComponent(group.id)+'/builds?limit=100&fields%5Bbuilds%5D=version');
+                    if(builds.links?.next || !Array.isArray(builds.data) || builds.data.some(row=>row.id===build.id))
+                      throw Error('External availability not verified; do not distribute or retry');
+                  }
+                  console.log('No external TestFlight group has this build.');
                 }
                 const beta=(await get('/v1/buildBetaDetails?filter%5Bbuild%5D='+build.id)).data[0]?.attributes;
                 console.log(JSON.stringify({build:version,processing:state,internal:beta?.internalBuildState,external:beta?.externalBuildState}));
