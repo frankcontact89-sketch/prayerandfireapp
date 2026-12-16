@@ -892,14 +892,20 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
     const cancelled = () => generation.current !== version;
     voiceInFlight.current = true;
     setModerationStatus("saving");
+    // A stalled write must not freeze voice controls or suspend policy polling.
+    // Do not replay a write automatically: its server-side outcome is unknown.
+    const controller = new AbortController();
+    const deadline = window.setTimeout(() => controller.abort(), 4000);
     try {
-      const { error } = await supabase.rpc("prayer_room_voice_action", { _room: groupId, _target: target, _action: action });
+      const { error } = await supabase.rpc("prayer_room_voice_action", { _room: groupId, _target: target, _action: action })
+        .abortSignal(controller.signal);
       if (cancelled()) return;
       if (error || !await refreshModeration(cancelled)) throw Error();
       if (!cancelled()) setModerationStatus("saved");
     } catch {
       if (!cancelled()) setModerationStatus("error");
     } finally {
+      window.clearTimeout(deadline);
       voiceInFlight.current = false;
     }
   };

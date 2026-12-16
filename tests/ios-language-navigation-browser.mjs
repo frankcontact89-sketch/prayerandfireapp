@@ -26,6 +26,9 @@ test("English → Spanish → Portuguese → English retains QA profile, groups,
     let groupJoin = 0;
     let joinedMuted;
     const voiceActions = [];
+    let heldMuteRequests = 0;
+    let releaseHeldMute;
+    const heldMute = new Promise(resolve => { releaseHeldMute = resolve; });
     const chat = [];
     let historyReads = 0;
     let releaseFirstHistory;
@@ -108,6 +111,11 @@ test("English → Spanish → Portuguese → English retains QA profile, groups,
       if (path === "prayer_room_voice_action") {
         const action = route.request().postDataJSON();
         assert.equal(action._room, gid);
+        if (action._action === "mute" && heldMuteRequests === 0) {
+          heldMuteRequests++;
+          await heldMute;
+          return route.fulfill({ status: 503, headers, json: { message: "fixture delayed reply" } }).catch(() => {});
+        }
         voiceActions.push(action);
         if (action._action === "mute") individuallyMuted = [guest];
         if (action._action === "grant") { requests = []; individuallyMuted = []; }
@@ -215,6 +223,17 @@ test("English → Spanish → Portuguese → English retains QA profile, groups,
     await button("View profile", actions).click();
     await shown(actions.getByText("Fixture speaker", { exact: true }));
     assert.equal(voiceActions.length, 0, "viewing a profile never issues a voice command");
+    await button("Mute microphone", actions).click();
+    try {
+      await page.getByRole("alert").filter({hasText:"Action could not be applied"}).waitFor({timeout:6000});
+      assert.equal(heldMuteRequests, 1);
+      assert.equal(voiceActions.length, 0, "no automatic retry for an unconfirmed moderation action");
+      assert.equal(await button("Mute microphone", actions).isEnabled(), true, "the moderator can retry");
+      assert.equal(await button("Mute everyone").isEnabled(), true, "other moderation controls recover");
+      assert.equal(await page.getByText("Action applied", {exact:true}).count(), 0);
+    } finally {
+      releaseHeldMute();
+    }
     await button("Mute microphone", actions).click();
     await shown(page.getByText("Action applied", { exact: true }));
     assert.equal(await button("Mute microphone", actions).isEnabled(), false);
