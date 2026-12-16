@@ -1,6 +1,6 @@
 import { usePullToRefresh } from "@/hooks/usePullToRefresh";
 import { PullRefreshIndicator } from "@/components/PullRefreshIndicator";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState, type SyntheticEvent } from "react";
 import { Library as LibraryIcon, ChevronRight, Landmark, GraduationCap } from "lucide-react";
 import { SimpleScreen } from "./SimpleScreen";
 import { supabase } from "@/integrations/supabase/client";
@@ -226,6 +226,8 @@ export function AbbaAcademyPortalScreen({ onBack, language }: { onBack: () => vo
   const [lessonContentLoading, setLessonContentLoading] = useState(false);
   const [mediaRetry, setMediaRetry] = useState(0);
   const lastPositionSent = useRef<Record<string, number>>({});
+  const videoSaveQueue = useRef<Record<string, Promise<void>>>({});
+  const initializedVideo = useRef(new WeakSet<HTMLVideoElement>());
   const academyAccount = useRef<string | null>();
   const accessRequest = useRef<AbortController>();
   const pendingAccess = useRef<Promise<void>>();
@@ -329,6 +331,8 @@ export function AbbaAcademyPortalScreen({ onBack, language }: { onBack: () => vo
       accessRequest.current?.abort();
       contentRequest.current?.abort();
       lastPositionSent.current = {};
+      videoSaveQueue.current = {};
+      initializedVideo.current = new WeakSet();
       setLessonResult(null);
       setLessonContentLoading(false);
       setAccess({ status: "unavailable" });
@@ -419,6 +423,47 @@ export function AbbaAcademyPortalScreen({ onBack, language }: { onBack: () => vo
         (item) => item.lesson_id === lesson.id && item.completed,
       ))
     : undefined;
+
+  const playbackHandlers = (videoId: string, legacyMain = false) => {
+    const supportsVideo = lessonContent?.video_progress !== undefined;
+    const accountId = academyAccount.current;
+    const lessonId = activeLesson?.id;
+    if (!accountId || !lessonId || (!supportsVideo && !legacyMain)) return {};
+    const key = `${accountId}:${lessonId}:${videoId}`;
+    const bookmark = supportsVideo
+      ? lessonContent?.video_progress?.find(row=>row.video_id === videoId)?.last_position_seconds ?? 0
+      : lessonProgress?.last_position_seconds ?? 0;
+    const persist = (event: SyntheticEvent<HTMLVideoElement>, mode: "time"|"pause"|"end") => {
+      const seconds = Math.floor(event.currentTarget.currentTime);
+      if (!Number.isFinite(seconds) || seconds < 0 || seconds > 86400 || academyAccount.current !== accountId) return;
+      const previous = lastPositionSent.current[key] ?? bookmark;
+      if (mode === "time" && (supportsVideo ? Math.abs(seconds - previous) : seconds - previous) < 20) return;
+      if (supportsVideo && mode !== "end" && (seconds === 0 || (mode === "pause" && seconds === previous))) return;
+      lastPositionSent.current[key] = seconds;
+      const task = (videoSaveQueue.current[key] ?? Promise.resolve()).then(async () => {
+        if (academyAccount.current !== accountId) return;
+        const saved = await saveAcademyPlaybackPosition(lessonId, seconds, {accountId,
+          ...(supportsVideo ? {videoId,completed:mode === "end"} : {})}).catch(()=>false);
+        if (!saved && academyAccount.current === accountId && lastPositionSent.current[key] === seconds) delete lastPositionSent.current[key];
+      });
+      videoSaveQueue.current[key] = task;
+      void task.finally(()=>{if (videoSaveQueue.current[key] === task) delete videoSaveQueue.current[key];});
+    };
+    return {
+      onLoadedMetadata: (event: SyntheticEvent<HTMLVideoElement>) => {
+        const player = event.currentTarget;
+        if (initializedVideo.current.has(player) || !(Number.isFinite(player.duration) && player.duration > 0)) return;
+        initializedVideo.current.add(player);
+        if (player.currentTime === 0 && bookmark > 0 && bookmark < player.duration - 2) {
+          player.currentTime = bookmark;
+          lastPositionSent.current[key] = bookmark;
+        }
+      },
+      onTimeUpdate: (event: SyntheticEvent<HTMLVideoElement>) => persist(event,"time"),
+      onPause: (event: SyntheticEvent<HTMLVideoElement>) => persist(event,"pause"),
+      ...(supportsVideo ? {onEnded: (event: SyntheticEvent<HTMLVideoElement>) => persist(event,"end")} : {}),
+    };
+  };
 
   return (
     <section {...academyPull.bind} className="relative min-h-[70vh] bg-[#071A34] px-5 py-8 text-white" aria-label="ABBA Academy">
@@ -684,30 +729,7 @@ export function AbbaAcademyPortalScreen({ onBack, language }: { onBack: () => vo
                           </h4>
                           <video key={lessonContent.playback_id} controls playsInline preload="metadata"
                             className="w-full rounded-lg bg-black" src={`https://stream.mux.com/${lessonContent.playback_id}.m3u8`}
-                            onLoadedMetadata={(event) => {
-                              const position = lessonProgress?.last_position_seconds ?? 0;
-                              const duration = event.currentTarget.duration;
-                              if (Number.isFinite(duration) && position > 0 && position < duration - 2) {
-                                event.currentTarget.currentTime = position;
-                                lastPositionSent.current[activeLesson.id] = position;
-                              }
-                            }}
-                            onTimeUpdate={(event) => {
-                              const position = Math.floor(event.currentTarget.currentTime);
-                              if (!Number.isFinite(position) || position < 0) return;
-                              const lastSent = lastPositionSent.current[activeLesson.id] ?? 0;
-                              if (position >= lastSent + 20) {
-                                lastPositionSent.current[activeLesson.id] = position;
-                                void saveAcademyPlaybackPosition(activeLesson.id, position);
-                              }
-                            }}
-                            onPause={(event) => {
-                              const position = Math.floor(event.currentTarget.currentTime);
-                              if (Number.isFinite(position) && position >= 0) {
-                                lastPositionSent.current[activeLesson.id] = position;
-                                void saveAcademyPlaybackPosition(activeLesson.id, position);
-                              }
-                            }}>
+                            {...playbackHandlers(lessonContent.playback_id,true)}>
                             {L(language, "Your device cannot play this video.", "Tu dispositivo no puede reproducir este video.", "Seu dispositivo não pode reproduzir este vídeo.")}
                           </video>
                         </div>
@@ -716,7 +738,7 @@ export function AbbaAcademyPortalScreen({ onBack, language }: { onBack: () => vo
                         <div key={video.playback_id}>
                           <h4 className="mb-2 text-sm font-semibold text-[#D9BD81]">{video.name || `Video ${index + 2}`}</h4>
                           <video controls playsInline preload="metadata" className="w-full rounded-lg bg-black"
-                            src={`https://stream.mux.com/${video.playback_id}.m3u8`} />
+                            src={`https://stream.mux.com/${video.playback_id}.m3u8`} {...playbackHandlers(video.playback_id)} />
                         </div>
                       ))}
                       {lessonContent && lessonContent.resources.length > 0 && (

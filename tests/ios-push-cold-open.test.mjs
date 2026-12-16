@@ -32,13 +32,13 @@ function mount({ initial = owner, queued = null, isolatedStage = "0", optedIn = 
     [`pf_push_install_token:${owner}`, "fake-installed-owner"], [`pf_push_install_token:${other}`, "fake-installed-other"]]);
   const supabase = {
     auth: { getSession: async () => ({data:{session:uid ? {user:{id:uid}} : null}}) },
-    rpc: async (method, data) => deliveries.push([method, Array.from(data._message_ids)]),
+    rpc: async (method, data) => { deliveries.push([method, Array.from(data.p_ids??data._message_ids)]); return {error:null}; },
   };
   const code = stripTypeScriptTypes(source.replace(/^import .*;$/gm, "").replace(/^export /gm, "")
     .replaceAll("import.meta.env.VITE_PF_ISOLATED_STAGE", "isolatedStage")
     .replace(/const core = .*;/, "const core = async () => fakeCapacitor;")
     .replace(/const plugin = .*;/, "const plugin = async () => ({ native: fakePush });"))
-    + "\n({listenForPushAtStartup,takePushOpen,takeDirectPushOpen})";
+    + "\n({listenForPushAtStartup,takePushOpen,ackDelivered})";
   const api = runInNewContext(code, {
     isolatedStage, supabase, fakePush, fakeCapacitor:{isNativePlatform:()=>true,isPluginAvailable:()=>true},
     localStorage:{getItem:key => store.get(key) ?? null},
@@ -64,7 +64,7 @@ test("from Home a retained native tap opens Community once, without registration
   await h.drain();
   assert.equal(h.calls.filter(n => n === "pushNotificationActionPerformed").length, 1);
   assert.deepEqual(h.routes, ["/community"]);
-  assert.deepEqual(h.deliveries, [["ack_message_delivery",[message]]]);
+  assert.deepEqual(h.deliveries, []);
   assert.equal(h.takePushOpen(owner)?.groupId, group);
   assert.equal(h.takePushOpen(owner), null);
 });
@@ -83,18 +83,18 @@ test("previous-account, legacy, malformed, dismissed and signed-out taps are ign
   assert.equal(h.takePushOpen(other), null);
 });
 
-test("only the targeted account can consume a private open; isolated mode is disabled", async () => {
+test("private-message notifications remain ignored; isolated mode is disabled", async () => {
   const h = mount();
   await h.fromHome();
   const dm = {id:"dm",data:{recipient_id:owner,direct_peer_id:other,kind:"direct_message"}};
   h.emit(tap(dm));
   await h.drain();
-  assert.equal(h.takeDirectPushOpen(owner), other);
+  assert.equal(h.takePushOpen(owner), null);
   h.emit(tap({...dm,id:"second"}));
   await h.drain();
   h.switchTo(other);
-  assert.equal(h.takeDirectPushOpen(other), null);
-  assert.equal(h.takeDirectPushOpen(owner), null);
+  assert.equal(h.takePushOpen(other), null);
+  assert.equal(h.takePushOpen(owner), null);
   const isolated = mount({isolatedStage:"1",queued:tap()});
   await isolated.fromHome();
   assert.deepEqual(isolated.calls, []);
@@ -102,7 +102,7 @@ test("only the targeted account can consume a private open; isolated mode is dis
 });
 
 
-test("foreground and tap delivery acknowledge once; a disabled device stays inert", async () => {
+test("a foreground notification or tap is not receipt of the message itself", async () => {
   const h = mount();
   await h.fromHome();
   h.emit(notice, "pushNotificationReceived");
@@ -111,7 +111,9 @@ test("foreground and tap delivery acknowledge once; a disabled device stays iner
   h.emit(tap());
   await h.drain();
   assert.deepEqual(h.routes, ["/community"]);
-  assert.deepEqual(h.deliveries, [["ack_message_delivery", [message]]]);
+  assert.deepEqual(h.deliveries, []);
+  assert.equal(await h.ackDelivered([message]),true);
+  assert.deepEqual(h.deliveries,[["community_record_group_receipts",[message]]]);
   const disabled = mount({ queued:tap(), optedIn:false });
   await disabled.fromHome();
   await disabled.drain();

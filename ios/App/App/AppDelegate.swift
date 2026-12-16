@@ -1,6 +1,8 @@
 import UIKit
 import AVFoundation
+#if !PF_NO_CALLKIT
 import CallKit
+#endif
 import ContactsUI
 import Capacitor
 
@@ -53,7 +55,7 @@ class PrayerBridgeViewController: CAPBridgeViewController {
 }
 
 @objc(PrayerAudioRoutePlugin)
-class PrayerAudioRoutePlugin: CAPPlugin, CAPBridgedPlugin, CXProviderDelegate, CNContactViewControllerDelegate {
+class PrayerAudioRoutePlugin: CAPPlugin, CAPBridgedPlugin, CNContactViewControllerDelegate {
     let identifier = "PrayerAudioRoutePlugin"
     let jsName = "PrayerAudioRoute"
     let pluginMethods: [CAPPluginMethod] = [
@@ -73,6 +75,9 @@ class PrayerAudioRoutePlugin: CAPPlugin, CAPBridgedPlugin, CXProviderDelegate, C
     private var selectedRoute = "automatic"
     private var voiceAudioPrepared = false
 
+    // Optional native acceptance build only: do not enable in the upload workflow
+    // before proving background duplex audio independently of CallKit.
+    #if !PF_NO_CALLKIT
     private let callController = CXCallController()
     private var systemCallID: UUID?
     private var pendingMute: CXSetMutedCallAction?
@@ -193,6 +198,26 @@ class PrayerAudioRoutePlugin: CAPPlugin, CAPBridgedPlugin, CXProviderDelegate, C
     func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) {
         if systemCallID == nil { voiceAudioPrepared = false }
     }
+
+    #else
+    private var systemCallID: UUID? { nil }
+
+    @objc func startSystemCall(_ call: CAPPluginCall) {
+        call.reject("System calling disabled in this build")
+    }
+
+    @objc func endSystemCall(_ call: CAPPluginCall) {
+        call.resolve()
+    }
+
+    @objc func requestSystemMute(_ call: CAPPluginCall) {
+        call.reject("No system calling session")
+    }
+
+    @objc func completeSystemMute(_ call: CAPPluginCall) {
+        call.resolve(["accepted": false])
+    }
+    #endif
 
     @objc func presentContact(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
@@ -351,3 +376,7 @@ class PrayerAudioRoutePlugin: CAPPlugin, CAPBridgedPlugin, CXProviderDelegate, C
         call.resolve()
     }
 }
+
+#if !PF_NO_CALLKIT
+extension PrayerAudioRoutePlugin: CXProviderDelegate {}
+#endif

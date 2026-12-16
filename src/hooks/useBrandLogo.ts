@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 
-const FALLBACK_LOGO = "/prayer-fire-official-logo.webp";
+import { OFFICIAL_PRAYER_FIRE_LOGO } from "@/lib/prayerFireBrand";
 export const brandLogoChanged = "pf-brand-logo-updated";
 
 export function useBrandLogo() {
-  const [logo, setLogo] = useState(FALLBACK_LOGO);
+  const [logo, setLogo] = useState(OFFICIAL_PRAYER_FIRE_LOGO);
   useEffect(() => {
     let active = true;
     let requestId = 0;
@@ -17,7 +17,7 @@ export function useBrandLogo() {
       const path = data?.logo_path;
       const next = typeof path === "string" && /^logos\/[a-zA-Z0-9._-]+$/.test(path)
         ? supabase.storage.from("pf-branding").getPublicUrl(path).data.publicUrl
-        : FALLBACK_LOGO;
+        : OFFICIAL_PRAYER_FIRE_LOGO;
       setLogo(next);
     };
     void refresh();

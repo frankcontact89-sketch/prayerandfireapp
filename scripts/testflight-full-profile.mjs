@@ -25,6 +25,14 @@ export function checkFullProfile(dotenv) {
 }
 
 export function verifyPackagedAssets(contents, key) {
+  for (const asset of contents) {
+    assert.ok(!/sb_secret_[a-z0-9_-]{8,}/i.test(asset), "A private backend credential must never be packaged");
+    for (const token of asset.matchAll(/eyJ[a-zA-Z0-9_-]+\.([a-zA-Z0-9_-]+)\.[a-zA-Z0-9_-]+/g)) {
+      let claims;
+      try { claims = JSON.parse(Buffer.from(token[1], "base64url").toString("utf8")); } catch { continue; }
+      assert.notEqual(claims?.role, "service_role", "A privileged backend credential must never be packaged");
+    }
+  }
   assert.ok(contents.some(value => value.includes(originalOrigin) && value.includes(key)),
     "Original Auth origin and public key must appear together in compiled assets");
   assert.ok(contents.every(value => !/https:\/\/[^"'\s/]+(?:\.ts\.net|\.app\.github\.dev|\.trycloudflare\.com)(?=[/"'\s]|$)|pf-compile-only\.invalid|pf-audio-testflight\.invalid|sb_publishable_compile_only_fixture/i.test(value)),

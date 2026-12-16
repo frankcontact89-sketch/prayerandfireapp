@@ -1,3 +1,5 @@
+import type {ReceiptState} from "./messageReceipts";
+import { bindVoiceNoteMediaSession } from "./voiceNoteMediaSession";
 import React, { useEffect, useRef, useState } from "react";
 import { Check, CheckCheck, Pause, Play, User } from "lucide-react";
 
@@ -44,13 +46,15 @@ type Props = {
   resolve?: () => Promise<string | undefined>;
   downloadLabel?: string;
   onPlayed?: () => void | Promise<void>;
-  status?: "sent" | "delivered" | "read";
+  status?: ReceiptState;
+  statusLabel?:string;
   seekLabel?: string;
   playLabel?: string;
+  playbackTitle?: string;
   pauseLabel?: string;
 };
 
-export default function AudioBubble({ url, mine, avatar, name, time, errorLabel, resolve, downloadLabel, onPlayed, status, seekLabel = "Audio position", playLabel = "Play", pauseLabel = "Pause" }: Props) {
+export default function AudioBubble({ url, mine, avatar, name, time, errorLabel, resolve, downloadLabel, onPlayed, status, statusLabel, seekLabel = "Audio position", playLabel = "Play", pauseLabel = "Pause", playbackTitle = "Voice message" }: Props) {
   const ref = useRef<HTMLAudioElement | null>(null);
   const [src, setSrc] = useState(url);
   const [playing, setPlaying] = useState(false);
@@ -63,7 +67,14 @@ export default function AudioBubble({ url, mine, avatar, name, time, errorLabel,
   const objUrl = useRef<string | null>(null);
   const wantPlay = useRef(false);
   const playedReported = useRef(false);
+  const receiptInFlight = useRef(false);
+  const receiptEpoch = useRef(0);
   const seeking = useRef(false);
+  useEffect(() => {
+    const element = ref.current;
+    if (element) return bindVoiceNoteMediaSession(element, playbackTitle);
+  }, [src, playbackTitle]);
+
 
   useEffect(() => {
     stage.current = 0;
@@ -75,7 +86,7 @@ export default function AudioBubble({ url, mine, avatar, name, time, errorLabel,
     setFailed(false);
     setCur(0);
     setDur(0);
-    playedReported.current = false;
+    receiptEpoch.current++;receiptInFlight.current=false;playedReported.current = false;
     setRate(1);
     if (objUrl.current) {
       URL.revokeObjectURL(objUrl.current);
@@ -285,9 +296,10 @@ export default function AudioBubble({ url, mine, avatar, name, time, errorLabel,
           </div>
           <span className="flex shrink-0 items-center gap-0.5 tabular-nums">
             {time}
-            {mine && status === "read" && <CheckCheck className="h-4 w-4 text-sky-700" />}
-            {mine && status === "delivered" && <CheckCheck className="h-4 w-4 text-slate-500" />}
-            {mine && (!status || status === "sent") && <Check className="h-4 w-4 text-slate-500" />}
+            {mine && <span role="img" aria-label={statusLabel||"Sent"} title={statusLabel} className="inline-flex items-center">
+              {status==="read"||status==="delivered"?<CheckCheck aria-hidden className={`h-4 w-4 ${status==="read"?"text-[#856022]":"text-slate-500"}`}/>:<Check aria-hidden className={`h-4 w-4 ${status==="read-partial"?"text-[#856022]":"text-slate-500"}`}/>}
+              {status?.endsWith("-partial")&&<span className="size-1 rounded-full bg-current" aria-hidden/>}
+            </span>}
           </span>
         </div>
       </div>
@@ -300,7 +312,13 @@ export default function AudioBubble({ url, mine, avatar, name, time, errorLabel,
         onCanPlay={() => {
           if (wantPlay.current && ref.current?.paused) ref.current.play().then(() => setPlaying(true)).catch(() => {});
         }}
-        onPlay={() => { if (ref.current) ref.current.playbackRate = rate; setPlaying(true); if (!playedReported.current) { playedReported.current = true; Promise.resolve(onPlayed?.()).catch(() => {}); } }}
+        onPlay={() => { if (ref.current) ref.current.playbackRate = rate; setPlaying(true); }}
+        onPlaying={()=>{
+          if(!onPlayed||playedReported.current||receiptInFlight.current)return;
+          const epoch=receiptEpoch.current;receiptInFlight.current=true;
+          void Promise.resolve().then(onPlayed).then(()=>{if(epoch===receiptEpoch.current)playedReported.current=true;})
+          .catch(()=>{}).finally(()=>{if(epoch===receiptEpoch.current)receiptInFlight.current=false;});
+        }}
         onPause={() => setPlaying(false)}
         onLoadedMetadata={(e) => {
           const d = (e.target as HTMLAudioElement).duration;

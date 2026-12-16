@@ -1,3 +1,4 @@
+import {useNavigate} from "react-router-dom";
 import { usePullToRefresh } from "@/hooks/usePullToRefresh";
 import { PullRefreshIndicator } from "@/components/PullRefreshIndicator";
 import { AdminRefreshContext, type AdminRefresh } from "./admin/adminRefresh";
@@ -30,6 +31,7 @@ interface AdminPanelProps {
 
 export function AdminPanel({ t, onBack, isAdmin, loading }: AdminPanelProps) {
   const { language } = useAppLanguage();
+  const navigate=useNavigate();
   const label = (en: string, es: string, pt: string) => L(language, en, es, pt);
   const [showChecklist, setShowChecklist] = useState(false);
 
@@ -103,6 +105,10 @@ export function AdminPanel({ t, onBack, isAdmin, loading }: AdminPanelProps) {
         </Button>
       </div>
 
+      <Button variant="outline" type="button" onClick={()=>navigate("/community",{state:{openAdministrativeDirectory:true}})}>
+        {label("Community users", "Usuarios de Community", "Usuários da Comunidade")}
+      </Button>
+
       <Tabs defaultValue="branding" className="w-full">
         <div className="w-full">
           <TabsList className="grid h-auto w-full grid-cols-3 gap-1.5 rounded-2xl bg-muted dark:bg-[#170D14] p-2 sm:grid-cols-4">
@@ -131,15 +137,15 @@ export function AdminPanel({ t, onBack, isAdmin, loading }: AdminPanelProps) {
         </TabsContent>
 
         <TabsContent value="courses" className="mt-6">
-          <AdminCourses t={(en, es) => en} />
+          <AdminCourses t={label} />
         </TabsContent>
 
         <TabsContent value="content" className="mt-6">
-          <AdminContent t={(en, es) => en} />
+          <AdminContent t={label} />
         </TabsContent>
 
         <TabsContent value="verses" className="mt-6">
-          <AdminVerses t={(en, es) => en} />
+          <AdminVerses t={label} />
         </TabsContent>
 
         <TabsContent value="devotionals" className="mt-6">

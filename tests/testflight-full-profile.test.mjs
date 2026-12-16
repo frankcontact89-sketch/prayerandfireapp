@@ -21,3 +21,14 @@ test("release assets require the original target and reject temporary or diagnos
     assert.throws(() => verifyPackagedAssets([...assets, `f("${url}")`], key));
   }
 });
+
+test("packaged assets reject private keys and legacy service-role tokens without printing them", () => {
+  const publicKey="sb_publishable_test-fixture";
+  const validOrigin="https://xikmhnulxksadgvzajdk.supabase.co";
+  const bundle=validOrigin+" "+publicKey;
+  assert.doesNotThrow(()=>verifyPackagedAssets([bundle],publicKey));
+  assert.throws(()=>verifyPackagedAssets([bundle,"sb_secret_"+"syntheticFixture"],publicKey), /private backend credential/);
+  const jwt=role=> [Buffer.from(JSON.stringify({alg:"HS256"})).toString("base64url"), Buffer.from(JSON.stringify({role})).toString("base64url"),"signature"].join(".");
+  assert.throws(()=>verifyPackagedAssets([bundle,jwt("service_role")],publicKey),/privileged backend credential/);
+  assert.doesNotThrow(()=>verifyPackagedAssets([bundle,jwt("anon")],publicKey));
+});

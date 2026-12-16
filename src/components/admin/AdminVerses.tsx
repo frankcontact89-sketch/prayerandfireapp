@@ -18,7 +18,7 @@ interface Verse {
   order_index: number;
 }
 
-export function AdminVerses({ t }: { t: (en: string, es: string) => string }) {
+export function AdminVerses({ t }: { t: (en: string, es: string, pt: string) => string }) {
   const [verses, setVerses] = useState<Verse[]>([]);
   const [loading, setLoading] = useState(true);
   const [open, setOpen] = useState(false);
@@ -42,7 +42,7 @@ export function AdminVerses({ t }: { t: (en: string, es: string) => string }) {
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.text_en) {
-      toast({ title: "Error", description: t("English text required", "Texto en inglés requerido"), variant: "destructive" });
+      toast({ title: "Error", description: t("English text required", "Texto en inglés requerido", "O texto em inglês é obrigatório"), variant: "destructive" });
       return;
     }
     const payload = { ...form, order_index: Number(form.order_index) || 0 };
@@ -50,14 +50,14 @@ export function AdminVerses({ t }: { t: (en: string, es: string) => string }) {
       ? await supabase.from("verses").update(payload).eq("id", editing.id)
       : await supabase.from("verses").insert([payload]);
     if (error) toast({ title: "Error", description: error.message, variant: "destructive" });
-    else { toast({ title: editing ? t("Updated", "Actualizado") : t("Added", "Agregado") }); setOpen(false); setEditing(null); setForm(empty); fetch(true); }
+    else { toast({ title: editing ? t("Updated", "Actualizado", "Atualizado") : t("Added", "Agregado", "Adicionado") }); setOpen(false); setEditing(null); setForm(empty); fetch(true); }
   };
 
   const del = async (id: string) => {
-    if (!confirm(t("Delete this verse?", "¿Eliminar este versículo?"))) return;
+    if (!confirm(t("Delete this verse?", "¿Eliminar este versículo?", "Excluir este versículo?"))) return;
     const { error } = await supabase.from("verses").delete().eq("id", id);
     if (error) toast({ title: "Error", description: error.message, variant: "destructive" });
-    else { toast({ title: t("Deleted", "Eliminado") }); fetch(true); }
+    else { toast({ title: t("Deleted", "Eliminado", "Excluído") }); fetch(true); }
   };
 
   const toggle = async (v: Verse) => {
@@ -67,23 +67,23 @@ export function AdminVerses({ t }: { t: (en: string, es: string) => string }) {
 
   const openEdit = (v: Verse) => { setEditing(v); setForm(v); setOpen(true); };
 
-  if (loading) return <div className="text-center p-4">{t("Loading", "Cargando")}...</div>;
+  if (loading) return <div className="text-center p-4">{t("Loading", "Cargando", "Carregando")}...</div>;
 
   return (
     <div className="space-y-4">
       <div className="flex justify-between items-center">
         <h2 className="text-2xl font-bold flex items-center gap-2">
-          <Quote className="w-6 h-6" /> {t("Manage Verses", "Gestionar Versículos")}
+          <Quote className="w-6 h-6" /> {t("Manage Verses", "Gestionar Versículos", "Gerenciar Versículos")}
         </h2>
         <Dialog open={open} onOpenChange={setOpen}>
           <DialogTrigger asChild>
             <Button onClick={() => { setEditing(null); setForm(empty); }}>
-              <Plus className="w-4 h-4 mr-1" />{t("Add Verse", "Agregar")}
+              <Plus className="w-4 h-4 mr-1" />{t("Add Verse", "Agregar", "Adicionar Versículo")}
             </Button>
           </DialogTrigger>
           <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
             <DialogHeader>
-              <DialogTitle>{editing ? t("Edit Verse", "Editar") : t("New Verse", "Nuevo Versículo")}</DialogTitle>
+              <DialogTitle>{editing ? t("Edit Verse", "Editar", "Editar Versículo") : t("New Verse", "Nuevo Versículo", "Novo Versículo")}</DialogTitle>
             </DialogHeader>
             <form onSubmit={submit} className="space-y-3">
               {(["en", "es", "pt"] as const).map((l) => (
@@ -91,9 +91,9 @@ export function AdminVerses({ t }: { t: (en: string, es: string) => string }) {
                   <div className="text-xs font-bold uppercase text-muted-foreground">
                     {l === "en" ? "English" : l === "es" ? "Español" : "Português"}
                   </div>
-                  <Textarea placeholder={t("Verse text", "Texto del versículo")} value={form[`text_${l}`] || ""}
+                  <Textarea placeholder={t("Verse text", "Texto del versículo", "Texto do versículo")} value={form[`text_${l}`] || ""}
                     onChange={(e) => setForm({ ...form, [`text_${l}`]: e.target.value })} rows={2} />
-                  <Input placeholder={t("Reference (e.g. John 3:16)", "Referencia")} value={form[`ref_${l}`] || ""}
+                  <Input placeholder={t("Reference (e.g. John 3:16)", "Referencia", "Referência (ex.: João 3:16)")} value={form[`ref_${l}`] || ""}
                     onChange={(e) => setForm({ ...form, [`ref_${l}`]: e.target.value })} />
                 </div>
               ))}
@@ -102,10 +102,10 @@ export function AdminVerses({ t }: { t: (en: string, es: string) => string }) {
                   onChange={(e) => setForm({ ...form, order_index: Number(e.target.value) || 0 })} className="w-24" />
                 <div className="flex items-center gap-2">
                   <Switch checked={form.is_active} onCheckedChange={(c) => setForm({ ...form, is_active: c })} />
-                  <label className="text-sm">{t("Active", "Activo")}</label>
+                  <label className="text-sm">{t("Active", "Activo", "Ativo")}</label>
                 </div>
               </div>
-              <Button type="submit" className="w-full">{editing ? t("Update", "Actualizar") : t("Add", "Agregar")}</Button>
+              <Button type="submit" className="w-full">{editing ? t("Update", "Actualizar", "Atualizar") : t("Add", "Agregar", "Adicionar")}</Button>
             </form>
           </DialogContent>
         </Dialog>
@@ -113,7 +113,7 @@ export function AdminVerses({ t }: { t: (en: string, es: string) => string }) {
 
       <div className="space-y-2">
         {verses.length === 0 ? (
-          <div className="text-center text-muted-foreground p-6">{t("No verses yet.", "Sin versículos.")}</div>
+          <div className="text-center text-muted-foreground p-6">{t("No verses yet.", "Sin versículos.", "Ainda não há versículos.")}</div>
         ) : verses.map((v) => (
           <div key={v.id} className={`border rounded-lg p-3 ${v.is_active ? "border-border" : "border-border/30 opacity-60"}`}>
             <div className="flex justify-between gap-3">

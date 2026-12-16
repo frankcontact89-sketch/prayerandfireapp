@@ -1,3 +1,4 @@
+import {PrivateGroupInviteClaim} from "./components/community/PrivateGroupInvites";
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -29,7 +30,7 @@ const App = () => (
       <Toaster />
       <Sonner />
       <BrowserRouter>
-        <AppLanguageProvider><PrayerCallProvider><PushTapStartup /><Routes>
+        <AppLanguageProvider><PrayerCallProvider><PushTapStartup /><PrivateGroupInviteClaim /><Routes>
           <Route path="/" element={<Index />} />
           <Route path="/community" element={<Community />} />
           <Route path="/reset-password" element={<ResetPassword />} />

@@ -1,3 +1,4 @@
+import { usePrayerCall } from "@/components/community/usePrayerCall";
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { useBrandLogo } from "@/hooks/useBrandLogo";
@@ -350,6 +351,7 @@ function HomeScreen({ t, language, onOpenPrayerRoom }: { t: (k: any) => string; 
 }
 
 export default function Index() {
+  const {setMinimizedCallHost}=usePrayerCall();
   const navigate = useNavigate();
   const [user, setUser] = useState<any>(null);
   const [page, setPageState] = useState<string>(() => {
@@ -800,9 +802,10 @@ export default function Index() {
         )}
       </div>
 
+      <div ref={setMinimizedCallHost} className="relative z-50 shrink-0 empty:hidden" />
       {page !== "admin" && (
       <div className="relative z-50 shrink-0 bg-background border-t border-border pb-[env(safe-area-inset-bottom)]">
-        <nav className="mx-auto grid min-h-16 max-w-[430px] grid-cols-4 items-stretch px-2 md:max-w-[680px] lg:max-w-[820px]">
+        <nav data-prayer-keep-clear className="mx-auto grid min-h-16 max-w-[430px] grid-cols-4 items-stretch px-2 md:max-w-[680px] lg:max-w-[820px]">
           {[
             {label:t("home"),name:t("home"),Icon:Flame,active:page==="home",open:()=>setPage("home")},
             {label:t("nav_community"),name:t("nav_community"),Icon:MessageCircle,active:false,open:()=>navigate("/community")},

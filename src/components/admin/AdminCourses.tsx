@@ -27,7 +27,7 @@ const LINK_TYPES = [
   { value: "stripe", label: "Stripe Payment", defaultBtn: "Buy Now" },
 ];
 
-export function AdminCourses({ t }: { t: (en: string, es: string) => string }) {
+export function AdminCourses({ t }: { t: (en: string, es: string, pt: string) => string }) {
   const [courses, setCourses] = useState<Course[]>([]);
   const [loading, setLoading] = useState(true);
   const [open, setOpen] = useState(false);
@@ -66,11 +66,11 @@ export function AdminCourses({ t }: { t: (en: string, es: string) => string }) {
     const file = e.target.files?.[0];
     if (!file) return;
     if (!file.type.startsWith("image/")) {
-      toast({ title: "Error", description: t("Please select an image", "Selecciona una imagen"), variant: "destructive" });
+      toast({ title: "Error", description: t("Please select an image", "Selecciona una imagen", "Selecione uma imagem"), variant: "destructive" });
       return;
     }
     if (file.size > 5 * 1024 * 1024) {
-      toast({ title: "Error", description: t("Max 5MB", "Máx 5MB"), variant: "destructive" });
+      toast({ title: "Error", description: t("Max 5MB", "Máx 5MB", "Máximo de 5 MB"), variant: "destructive" });
       return;
     }
     setUploading(true);
@@ -81,7 +81,7 @@ export function AdminCourses({ t }: { t: (en: string, es: string) => string }) {
       if (upErr) throw upErr;
       const { data: { publicUrl } } = supabase.storage.from("product-images").getPublicUrl(path);
       setForm({ ...form, image_url: publicUrl });
-      toast({ title: t("Image uploaded", "Imagen subida") });
+      toast({ title: t("Image uploaded", "Imagen subida", "Imagem enviada") });
     } catch (err: any) {
       toast({ title: "Error", description: err.message, variant: "destructive" });
     } finally {
@@ -92,7 +92,7 @@ export function AdminCourses({ t }: { t: (en: string, es: string) => string }) {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.title) {
-      toast({ title: "Error", description: t("Title required", "Título requerido"), variant: "destructive" });
+      toast({ title: "Error", description: t("Title required", "Título requerido", "É necessário informar o título"), variant: "destructive" });
       return;
     }
     const payload = {
@@ -112,16 +112,16 @@ export function AdminCourses({ t }: { t: (en: string, es: string) => string }) {
     if (error) {
       toast({ title: "Error", description: error.message, variant: "destructive" });
     } else {
-      toast({ title: editing ? t("Course updated", "Curso actualizado") : t("Course added", "Curso agregado") });
+      toast({ title: editing ? t("Course updated", "Curso actualizado", "Curso atualizado") : t("Course added", "Curso agregado", "Curso adicionado") });
       setOpen(false); setEditing(null); setForm(empty); fetchCourses(true);
     }
   };
 
   const handleDelete = async (id: string) => {
-    if (!confirm(t("Delete this course?", "¿Eliminar este curso?"))) return;
+    if (!confirm(t("Delete this course?", "¿Eliminar este curso?", "Excluir este curso?"))) return;
     const { error } = await supabase.from("courses").delete().eq("id", id);
     if (error) toast({ title: "Error", description: error.message, variant: "destructive" });
-    else { toast({ title: t("Deleted", "Eliminado") }); fetchCourses(true); }
+    else { toast({ title: t("Deleted", "Eliminado", "Excluído") }); fetchCourses(true); }
   };
 
   const openEdit = (c: Course) => {
@@ -139,35 +139,35 @@ export function AdminCourses({ t }: { t: (en: string, es: string) => string }) {
     setOpen(true);
   };
 
-  if (loading) return <div className="text-center p-4">{t("Loading", "Cargando")}...</div>;
+  if (loading) return <div className="text-center p-4">{t("Loading", "Cargando", "Carregando")}...</div>;
 
   return (
     <div className="space-y-4">
       <div className="flex justify-between items-center">
         <h2 className="text-2xl font-bold flex items-center gap-2">
-          <GraduationCap className="w-6 h-6" /> {t("Manage Courses", "Gestionar Cursos")}
+          <GraduationCap className="w-6 h-6" /> {t("Manage Courses", "Gestionar Cursos", "Gerenciar Cursos")}
         </h2>
         <Dialog open={open} onOpenChange={setOpen}>
           <DialogTrigger asChild>
             <Button onClick={() => { setEditing(null); setForm(empty); }}>
-              <Plus className="w-4 h-4 mr-1" />{t("Add Course", "Agregar Curso")}
+              <Plus className="w-4 h-4 mr-1" />{t("Add Course", "Agregar Curso", "Adicionar Curso")}
             </Button>
           </DialogTrigger>
           <DialogContent className="max-w-lg">
             <DialogHeader>
-              <DialogTitle>{editing ? t("Edit Course", "Editar Curso") : t("New Course", "Nuevo Curso")}</DialogTitle>
+              <DialogTitle>{editing ? t("Edit Course", "Editar Curso", "Editar Curso") : t("New Course", "Nuevo Curso", "Novo Curso")}</DialogTitle>
             </DialogHeader>
             <form onSubmit={handleSubmit} className="space-y-3">
-              <Input placeholder={t("Title", "Título") + " *"} value={form.title}
+              <Input placeholder={t("Title", "Título", "Título") + " *"} value={form.title}
                 onChange={(e) => setForm({ ...form, title: e.target.value })} required />
-              <Textarea placeholder={t("Description", "Descripción")} value={form.description}
+              <Textarea placeholder={t("Description", "Descripción", "Descrição")} value={form.description}
                 onChange={(e) => setForm({ ...form, description: e.target.value })} />
 
               <div className="space-y-2">
                 <input type="file" ref={fileRef} accept="image/*" onChange={handleUpload} className="hidden" />
                 <Button type="button" variant="outline" className="w-full" onClick={() => fileRef.current?.click()} disabled={uploading}>
                   <Upload className="w-4 h-4 mr-2" />
-                  {uploading ? t("Uploading...", "Subiendo...") : t("Upload Image", "Subir Imagen")}
+                  {uploading ? t("Uploading...", "Subiendo...", "Enviando...") : t("Upload Image", "Subir Imagen", "Enviar Imagem")}
                 </Button>
                 {form.image_url && (
                   <div className="flex items-center gap-2">
@@ -180,7 +180,7 @@ export function AdminCourses({ t }: { t: (en: string, es: string) => string }) {
               </div>
 
               <div className="space-y-1">
-                <label className="text-sm text-muted-foreground">{t("Link type", "Tipo de enlace")}</label>
+                <label className="text-sm text-muted-foreground">{t("Link type", "Tipo de enlace", "Tipo de link")}</label>
                 <select className="w-full h-10 rounded-md border border-input bg-background px-3 text-sm"
                   value={form.link_type}
                   onChange={(e) => {
@@ -191,21 +191,21 @@ export function AdminCourses({ t }: { t: (en: string, es: string) => string }) {
                 </select>
               </div>
 
-              <Input placeholder={t("Link URL", "URL del enlace")} value={form.link_url}
+              <Input placeholder={t("Link URL", "URL del enlace", "URL do link")} value={form.link_url}
                 onChange={(e) => setForm({ ...form, link_url: e.target.value })} />
 
-              <Input placeholder={t("Button label", "Etiqueta del botón")} value={form.button_label}
+              <Input placeholder={t("Button label", "Etiqueta del botón", "Rótulo do botão")} value={form.button_label}
                 onChange={(e) => setForm({ ...form, button_label: e.target.value })} />
 
               <div className="grid grid-cols-2 gap-2">
-                <Input type="number" placeholder={t("Price (optional)", "Precio (opcional)")} value={form.price}
+                <Input type="number" placeholder={t("Price (optional)", "Precio (opcional)", "Preço (opcional)")} value={form.price}
                   onChange={(e) => setForm({ ...form, price: e.target.value })} />
-                <Input type="number" placeholder={t("Order", "Orden")} value={form.order_index}
+                <Input type="number" placeholder={t("Order", "Orden", "Ordem")} value={form.order_index}
                   onChange={(e) => setForm({ ...form, order_index: Number(e.target.value) || 0 })} />
               </div>
 
               <Button type="submit" className="w-full">
-                {editing ? t("Update", "Actualizar") : t("Add Course", "Agregar Curso")}
+                {editing ? t("Update", "Actualizar", "Atualizar") : t("Add Course", "Agregar Curso", "Adicionar Curso")}
               </Button>
             </form>
           </DialogContent>
@@ -215,7 +215,7 @@ export function AdminCourses({ t }: { t: (en: string, es: string) => string }) {
       <div className="grid gap-3">
         {courses.length === 0 ? (
           <div className="text-center text-muted-foreground p-6">
-            {t("No courses yet.", "Sin cursos aún.")}
+            {t("No courses yet.", "Sin cursos aún.", "Ainda não há cursos.")}
           </div>
         ) : courses.map((c) => (
           <div key={c.id} className="border border-border rounded-lg p-4 flex justify-between items-start gap-3">

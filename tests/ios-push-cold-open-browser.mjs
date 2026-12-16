@@ -18,7 +18,7 @@ test("a retained tap from Home opens only a current member's conversation", { ti
     executablePath: process.env.CHROMIUM_PATH || "/usr/bin/chromium", args: ["--no-sandbox"],
   });
   try {
-    for (const mode of ["allowed", "previous", "not-membership"]) {
+    for (const mode of ["allowed", "previous", "not-membership", "revoked-after-list"]) {
       const page = await browser.newPage({ viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
       const user = { id: uid, email: "qa@example.invalid", aud: "authenticated", role: "authenticated" };
       const session = {
@@ -57,6 +57,7 @@ test("a retained tap from Home opens only a current member's conversation", { ti
       }, {session,tap,other});
       await page.routeWebSocket("**/*", socket => socket.close());
       const requests = [];
+      let membershipChecks = 0;
       await page.route("**/*", async route => {
         const url = new URL(route.request().url());
         if (url.origin === base) {
@@ -70,17 +71,27 @@ test("a retained tap from Home opens only a current member's conversation", { ti
         const headers = { "access-control-allow-origin":"*", "access-control-allow-headers":"*", "access-control-allow-methods":"GET,HEAD,POST,PATCH,OPTIONS" };
         if (method === "OPTIONS") return route.fulfill({ status:204, headers });
         if (path === "community_messages") requests.push(url.searchParams.get("group_id"));
+        if (path === "community_group_members" && url.searchParams.get("select") === "group_id,user_id") {
+          membershipChecks++;
+          assert.equal(url.searchParams.get("group_id"), `eq.${group}`);
+          assert.equal(url.searchParams.get("user_id"), `eq.${uid}`);
+          if (mode === "revoked-after-list") return route.fulfill({status:200,headers,json:[]});
+        }
         const rows = {
           user,
           profiles: [{id:uid,username:"Fixture user",email:user.email}],
           community_can_create_group: false,
-          community_group_members: [{group_id:group,role:"member"}],
+          community_group_members: [{group_id:group,user_id:uid,role:"member"}],
           community_groups: [{id:group,name:"Fixture group",updated_at:"2026-12-15T12:00:00Z",created_by:other}],
         };
         let data = rows[path] ?? [];
         if (route.request().headers().accept?.includes("vnd.pgrst.object") && Array.isArray(data)) data = data[0] ?? null;
         return route.fulfill({status:200,headers,...(method === "HEAD" ? {} : {json:data})});
       });
+      const revokedLookup = mode === "revoked-after-list" ? page.waitForResponse(response => {
+        const url = new URL(response.url());
+        return url.pathname.endsWith("/community_group_members") && url.searchParams.get("select") === "group_id,user_id";
+      }) : null;
       await page.goto(base);
       await page.waitForFunction(() => window.__mockPush.listeners === 1);
       if (mode === "allowed") {
@@ -88,6 +99,7 @@ test("a retained tap from Home opens only a current member's conversation", { ti
         await page.getByPlaceholder("Message Prayer & Fire",{exact:true}).waitFor({timeout:8000});
         assert.equal(await page.evaluate(() => location.search), "");
         assert.ok(requests.includes(`eq.${group}`));
+        assert.ok(membershipChecks>0);
         await page.evaluate(() => window.__mockPush.replay());
       } else if (mode === "previous") {
         await page.getByRole("button",{name:"Community",exact:true}).waitFor({timeout:8000});
@@ -95,6 +107,11 @@ test("a retained tap from Home opens only a current member's conversation", { ti
       } else {
         await page.waitForURL(`${base}/community`);
         await page.getByText("Fixture group",{exact:true}).waitFor({timeout:8000});
+        if (mode === "revoked-after-list") {
+          await revokedLookup;
+          assert.ok(membershipChecks>0);
+          assert.ok(!requests.includes(`eq.${group}`));
+        }
         assert.equal(await page.getByPlaceholder("Message Prayer & Fire",{exact:true}).count(),0);
       }
       assert.ok(!requests.includes(`eq.${hidden}`));

@@ -404,6 +404,7 @@ jobs:
           if [ "$PF_FULL_RELEASE_CANDIDATE" = true ]; then
             unset VITE_SUPABASE_URL VITE_SUPABASE_PUBLISHABLE_KEY VITE_PF_PRAYERS_INTERNAL VITE_PF_ISOLATED_STAGE
             node scripts/testflight-full-profile.mjs
+            export VITE_PF_AUTHENTICATED_GROUP_MEDIA=1 VITE_PF_PROTECTED_GROUP_MEDIA_READY=1
           elif [ "$PF_PRAYERS_INTERNAL" = true ]; then
             unset VITE_SUPABASE_URL VITE_SUPABASE_PUBLISHABLE_KEY
             node scripts/testflight-prayers-preflight.mjs --check
@@ -868,6 +869,10 @@ jobs:
               --build "$BUILD_NUMBER" --version "$APP_VERSION"
           elif [ "$PF_FULL_RELEASE_CANDIDATE" = true ]; then
             node scripts/testflight-full-profile.mjs "$APP/public"
+            grep -RqF -- '/functions/v1/community-group-media' "$APP/public/assets" || {
+              echo "::error::Protected Community downloads missing from the signed candidate"
+              exit 1
+            }
           else
             grep -RqF -- "$STAGE_URL" "$APP/public"
             if grep -RqiE -- 'xikmhnulxksadgvzajdk|yecywtxbuhfukergbwfc|yufzlqcuvmirniruwyio|[.]app[.]github[.]dev' "$APP/public"; then

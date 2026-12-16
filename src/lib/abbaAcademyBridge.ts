@@ -181,7 +181,12 @@ export async function completeAcademyLesson(lessonId: string): Promise<boolean> 
   }
 }
 
+const validPlayback = (value: unknown): value is string =>
+  typeof value === "string" && /^[A-Za-z0-9_-]{8,160}$/.test(value);
+
+export type AcademyVideoProgress = {video_id:string; last_position_seconds:number; completed:boolean; updated_at:string};
 export type AcademyLessonContent = {
+  video_progress?: AcademyVideoProgress[];
   lesson_id: string;
   playback_id: string | null;
   extra_videos: Array<{ name: string; playback_id: string }>;
@@ -219,8 +224,6 @@ export async function getAcademyLessonContent(lessonId: string, signal?: AbortSi
     const body: unknown = await response.json();
     if (!object(body) || body.lesson_id !== lessonId ||
         !Array.isArray(body.extra_videos) || !Array.isArray(body.resources)) return null;
-    const validPlayback = (value: unknown): value is string =>
-      typeof value === "string" && /^[A-Za-z0-9_-]{8,160}$/.test(value);
     if (body.playback_id !== null && !validPlayback(body.playback_id)) return null;
     if (!body.extra_videos.every((v: unknown) => object(v) && typeof v.name === "string" && validPlayback(v.playback_id))) return null;
     const safeStorage = (raw: unknown): boolean => {
@@ -233,7 +236,16 @@ export async function getAcademyLessonContent(lessonId: string, signal?: AbortSi
     };
     if (!body.resources.every((v: unknown) => object(v) && typeof v.name === "string" &&
       typeof v.type === "string" && safeStorage(v.url))) return null;
+    const allowed = new Set([body.playback_id, ...(body.extra_videos as AcademyLessonContent["extra_videos"]).map(video=>video.playback_id)]);
+    const progressRows = body.video_progress;
+    if (progressRows !== undefined && (!Array.isArray(progressRows) || progressRows.length > allowed.size ||
+        !progressRows.every(entry => object(entry) && validPlayback(entry.video_id) && allowed.has(entry.video_id) &&
+          typeof entry.last_position_seconds === "number" && Number.isInteger(entry.last_position_seconds) &&
+          entry.last_position_seconds >= 0 && entry.last_position_seconds <= 86400 &&
+          typeof entry.completed === "boolean" && typeof entry.updated_at === "string" && Number.isFinite(Date.parse(entry.updated_at))) ||
+        new Set(progressRows.map(entry=>entry.video_id)).size !== progressRows.length)) return null;
     return {
+      ...(progressRows === undefined ? {} : {video_progress: progressRows as AcademyVideoProgress[]}),
       lesson_id: lessonId,
       playback_id: body.playback_id as string | null,
       extra_videos: body.extra_videos as AcademyLessonContent["extra_videos"],
@@ -247,16 +259,16 @@ export async function getAcademyLessonContent(lessonId: string, signal?: AbortSi
   }
 }
 
-/** Persist an enrolled student's main-video playback position without overwriting completion. */
-export async function saveAcademyPlaybackPosition(lessonId: string, seconds: number): Promise<boolean> {
+/** Save the same per-video progress used by Academy web, preserving older lesson-only bridges. */
+export async function saveAcademyPlaybackPosition(lessonId: string, seconds: number, playback?: {accountId:string; videoId?:string; completed?:boolean}): Promise<boolean> {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(lessonId) ||
-      !Number.isFinite(seconds) || seconds < 0 || seconds > 86400) return false;
+      !Number.isFinite(seconds) || seconds < 0 || seconds > 86400 || (playback?.videoId !== undefined && !validPlayback(playback.videoId))) return false;
   const url = getTrustedAcademyBridgeUrl(
     ACADEMY_BRIDGE_URL,
   );
   if (!url) return false;
   const { data: { session }, error } = await supabase.auth.getSession();
-  if (error || !session?.access_token) return false;
+  if (error || !session?.access_token || (playback && session.user.id !== playback.accountId)) return false;
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), 12000);
   try {
@@ -268,7 +280,8 @@ export async function saveAcademyPlaybackPosition(lessonId: string, seconds: num
         Accept: "application/json",
       },
       body: JSON.stringify({
-        action: "save_position",
+        action: playback?.videoId ? "save_video_progress" : "save_position",
+        ...(playback?.videoId ? {video_id:playback.videoId,completed:playback.completed===true} : {}),
         lesson_id: lessonId,
         position_seconds: Math.floor(seconds),
       }),
@@ -279,7 +292,7 @@ export async function saveAcademyPlaybackPosition(lessonId: string, seconds: num
     });
     if (!response.ok) return false;
     const body: unknown = await response.json();
-    return object(body) && body.saved === true && body.lesson_id === lessonId;
+    return object(body) && body.saved === true && body.lesson_id === lessonId && (!playback?.videoId || body.video_id === playback.videoId);
   } catch {
     return false;
   } finally {

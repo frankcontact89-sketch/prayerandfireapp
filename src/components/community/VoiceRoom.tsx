@@ -1,3 +1,7 @@
+import {prayerStatus, prayerSessionAction, managedPrayerSessions, managedRoomControls, managedRoomAction} from "./prayerRoomLifecycle";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import PrayerMiniDock, {type PrayerMiniPlacement} from "./PrayerMiniDock";
+import { OFFICIAL_PRAYER_FIRE_LOGO } from "@/lib/prayerFireBrand";
 import { attachPrayerCapture, prayerCaptureFailure } from "./prayerCaptureSender";
 import { createPrayerPeerRecovery } from "./prayerPeerRecovery";
 import { audioTransportStats, iceExpiryMs, localAudioDescription, usableTurnServers, type PrayerIceCredentials } from "./prayerAudioTransport";
@@ -25,8 +29,8 @@ const RTC_CONFIG: RTCConfiguration = {
   iceServers: [{ urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] }],
 };
 
-export default function VoiceRoom({ groupId, name, userId, userName, userAvatar, onClose, language, notifyOnStart = true, inviteUserIds, inviteGroupIds, channelClosed, minimized, minimizedCallHost, onConnectedRoomChange, onMinimize, onRestore }: {
-  groupId: string; name: string; userId: string; userName: string; onClose: () => void; language: string;
+export default function VoiceRoom({ groupId, sessionId, name, userId, userName, userAvatar, onClose, language, notifyOnStart = true, inviteUserIds, inviteGroupIds, channelClosed, minimized, minimizedCallHost, onConnectedRoomChange, onMinimize, onRestore }: {
+  groupId: string; sessionId?:string; name: string; userId: string; userName: string; onClose: () => void; language: string;
   userAvatar?: string | null;
   notifyOnStart?: boolean;
   inviteUserIds?: string[];
@@ -54,6 +58,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
   const [floatingReactions, setFloatingReactions] = useState<Array<{ id: number; emoji: PrayerFloat }>>([]);
   const floatingSequence = useRef(0);
   const floatingLimiter = useRef(createPrayerFloatLimiter());
+  const miniPosition = useRef<PrayerMiniPlacement|null>(null);
   const minimizedRef = useRef(minimized);
   minimizedRef.current = minimized;
   useEffect(() => { if (minimized) setFloatingReactions([]); }, [minimized]);
@@ -69,6 +74,9 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
   const voiceRevision = useRef(0);
   const voiceSupport = useRef<"unknown" | "legacy" | "current">("unknown");
   const voiceInFlight = useRef(false);
+  const leaseHeartbeat = useRef(0);
+  const [confirmEnd,setConfirmEnd]=useState(false);
+  const [endBusy,setEndBusy]=useState(false);
   const nativeCall = useRef<string>();
   const [authority, setAuthority] = useState({ admin: false, moderator: false });
   const [moderationStatus, setModerationStatus] = useState<"saving" | "saved" | "error">();
@@ -85,6 +93,8 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
   const [routes, setRoutes] = useState<Awaited<ReturnType<typeof prayerAudioRoute.routes>>>();
   const [routeError, setRouteError] = useState(false);
   const [elapsed, setElapsed] = useState(0);
+  const [ownElapsed, setOwnElapsed] = useState(0);
+  const connectedAt = useRef<number>();
   const joinedAt = useRef<number>();
   const reactionSentAt = useRef(new Map<string, number>());
   const mutedRef = useRef(true);
@@ -272,7 +282,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
     const fallback = RTC_CONFIG.iceServers ?? [];
     const promise = (async () => {
       const relay = await supabase.functions.invoke<PrayerIceCredentials>("community-push", {
-        body: { kind: "ice", group_id: groupId },
+        body: { kind: "ice", group_id: groupId, session_id:sessionId },
         signal: typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(12_000) : undefined,
       }).catch(() => null);
       const turnServers = usableTurnServers(relay?.data);
@@ -290,7 +300,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
     iceRequest.current = { generation: version, promise };
     try { return await promise; }
     finally { if (iceRequest.current?.promise === promise) iceRequest.current = undefined; }
-  }, [groupId]);
+  }, [groupId, sessionId]);
 
   const captureEpoch = useRef(0);
   const stopCapture = useCallback(() => {
@@ -319,17 +329,31 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
   }, []);
 
   const refreshModeration = useCallback(async (cancelled: () => boolean = () => false) => {
+    const requestGeneration = generation.current;
     const revision = ++voiceRevision.current;
-    const query = supabase.rpc("prayer_room_controls", { _room: groupId });
+    const managedStatus=sessionId?await prayerStatus(groupId):null;
+    if(cancelled() || requestGeneration!==generation.current || revision!==voiceRevision.current)return false;
+    if(sessionId&&managedStatus&&managedStatus.active_id!==sessionId){
+      stopCapture();
+      reconnectOnOnline.current=false;
+      closeRoomRef.current();
+      return false;
+    }
+    if(sessionId&&!managedStatus)return false;
+    if(sessionId&&managedStatus?.can_moderate&&Date.now()-leaseHeartbeat.current>25000){
+      leaseHeartbeat.current=Date.now();
+      void prayerSessionAction("heartbeat",groupId,sessionId).catch(()=>{});
+    }
+    const query = sessionId?managedRoomControls(groupId,sessionId):supabase.rpc("prayer_room_controls", { _room: groupId });
     const { data, error } = await (typeof AbortSignal.timeout === "function" ? query.abortSignal(AbortSignal.timeout(2500)) : query);
-    if (cancelled() || revision !== voiceRevision.current) return false;
+    if (cancelled() || requestGeneration !== generation.current || revision !== voiceRevision.current) return false;
     if (error?.code === "42501") {
       stopCapture();
       reconnectOnOnline.current = false;
       closeRoomRef.current();
       return false;
     }
-    if (error || !data) return false;
+    if (error || !data || typeof data!=="object" || Array.isArray(data)) return false;
     if (import.meta.env.VITE_PF_PRAYERS_INTERNAL !== "1") {
       const policy = readPrayerVoicePolicy(data);
       if (policy) {
@@ -358,25 +382,29 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
         voiceSupport.current = "legacy";
       }
     }
-    setAuthority({ admin: data.admin, moderator: data.moderator });
-    removedParticipants.current = new Set(data.removed_users);
+    const controls=data as {admin:boolean;moderator:boolean;removed_users?:string[];departed_users?:string[];turn_at?:string};
+    setAuthority(sessionId
+      ? {admin:managedStatus?.can_grant===true,moderator:managedStatus?.can_moderate===true}
+      : {admin:controls.admin,moderator:controls.moderator});
+    const removed=[...(Array.isArray(controls.removed_users)?controls.removed_users:[]),...(Array.isArray(controls.departed_users)?controls.departed_users:[])];
+    removedParticipants.current = new Set(removed);
     if (removedParticipants.current.has(userId)) {
       stopCapture();
       closeRoomRef.current();
       return;
     }
-    for (const id of data.removed_users) {
+    for (const id of removed) {
       knownParticipants.current.delete(id);
       disposePeer(id);
     }
     setParticipants(current => current.some(person => removedParticipants.current.has(person.id))
       ? current.filter(person => !removedParticipants.current.has(person.id)) : current);
-    if (data.turn_at && data.turn_at !== lastTurn.current) {
-      lastTurn.current = data.turn_at;
+    if (controls.turn_at && controls.turn_at !== lastTurn.current) {
+      lastTurn.current = controls.turn_at;
       setTurnNotice(true);
     }
     return true;
-  }, [disposePeer, groupId, publishPresence, userId, stopCapture]);
+  }, [disposePeer, groupId, sessionId, publishPresence, userId, stopCapture]);
 
   useEffect(() => {
     let cancelled = false;
@@ -387,11 +415,11 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
   }, [refreshModeration]);
 
   const moderate = async (id: string, action: "turn" | "moderator" | "remove") => {
-    if (!connected || !authority.moderator || (action === "moderator" && !authority.admin)) return;
+    if (!connected || !authority.moderator || (action === "moderator" && (!authority.admin||managedPrayerSessions))) return;
     setRemoveTarget(undefined);
     setModerationStatus("saving");
     try {
-      const { error } = await supabase.rpc("prayer_room_moderate", { _room: groupId, _target: id, _action: action });
+      const { error } = await (sessionId?managedRoomAction(groupId,sessionId,id,action):supabase.rpc("prayer_room_moderate", { _room: groupId, _target: id, _action: action }));
       setModerationStatus(error ? "error" : "saved");
       if (!error) await refreshModeration();
     } catch { setModerationStatus("error"); }
@@ -666,7 +694,8 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
           audioContext.current = new AudioContext();
           void audioContext.current.resume().catch(() => {});
         } catch { /* Voice playback does not require audio analysis. */ }
-        const ch = supabase.channel(`voice-room:${groupId}`, {
+        if(managedPrayerSessions&&!sessionId){fail("MISSING_AUTHORIZED_SESSION",false,"denied");return;}
+        const ch = supabase.channel(sessionId?`voice-session:${sessionId}`:`voice-room:${groupId}`, {
           config: { private: true, broadcast: { self: false, ack: true }, presence: { key: userId } },
         });
         channel.current = ch;
@@ -770,14 +799,14 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
             announced.current = true;
             if (import.meta.env.VITE_PF_ISOLATED_STAGE !== "1" && notifyOnStart && groupId === GENERAL_PRAYER_ROOM_ID && inviteGroupIds !== undefined) {
               void supabase.functions.invoke("community-push", {
-                body: { kind: "call_audience", group_ids: inviteGroupIds },
+                body: { kind: "call_audience", group_ids: inviteGroupIds, session_id:sessionId },
               }).catch(() => {});
             }
             if (import.meta.env.VITE_PF_ISOLATED_STAGE !== "1" && notifyOnStart && groupId !== GENERAL_PRAYER_ROOM_ID && (inviteUserIds?.length || !people.length)) {
               void supabase.functions.invoke("community-push", {
                 body: inviteUserIds?.length
-                  ? { kind: "call_selected", group_id: groupId, user_ids: inviteUserIds }
-                  : { kind: "call", group_id: groupId },
+                  ? { kind: "call_selected", group_id: groupId, user_ids: inviteUserIds, session_id:sessionId }
+                  : { kind: "call", group_id: groupId, session_id:sessionId },
               }).catch(() => {});
             }
           }
@@ -821,6 +850,8 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
               phase = "connected";
               reconnectAttempts.current = 0;
               setFailed(false);
+              connectedAt.current = Date.now();
+              setOwnElapsed(0);
               setConnected(true);
               setStatus("connected");
             } catch { fail("PRESENCE_EXCEPTION", true); }
@@ -862,7 +893,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
       audioContext.current = null;
       connecting.current = false;
     };
-  }, [groupId, userId, userName, notifyOnStart, inviteUserIds, inviteGroupIds, getPeer, getIceServers, flushIce, send, disposePeer, attempt, channelClosed, analyseAudio, showReaction, showFloatingReaction, publishPresence, setPeerState, stopCapture, attachCaptureToPeer]);
+  }, [groupId, sessionId, userId, userName, notifyOnStart, inviteUserIds, inviteGroupIds, getPeer, getIceServers, flushIce, send, disposePeer, attempt, channelClosed, analyseAudio, showReaction, showFloatingReaction, publishPresence, setPeerState, stopCapture, attachCaptureToPeer]);
 
   const [handUpdating, setHandUpdating] = useState(false);
   const [handError, setHandError] = useState(false);
@@ -904,8 +935,8 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
     const controller = new AbortController();
     const deadline = window.setTimeout(() => controller.abort(), 4000);
     try {
-      const { error } = await supabase.rpc("prayer_room_voice_action", { _room: groupId, _target: target, _action: action })
-        .abortSignal(controller.signal);
+      const query=sessionId?managedRoomAction(groupId,sessionId,target,action):supabase.rpc("prayer_room_voice_action", { _room: groupId, _target: target, _action: action });
+      const { error } = await query.abortSignal(controller.signal);
       if (cancelled()) return;
       if (error || !await refreshModeration(cancelled)) throw Error();
       if (!cancelled()) setModerationStatus("saved");
@@ -1104,16 +1135,18 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
   useEffect(() => {
     const update = () => {
       if (joinedAt.current !== undefined) setElapsed(Math.floor((Date.now() - joinedAt.current) / 1000));
+      if (connectedAt.current !== undefined) setOwnElapsed(Math.max(0, Math.floor((Date.now() - connectedAt.current) / 1000)));
     };
     update();
     const timer = setInterval(update, 1000);
     return () => clearInterval(timer);
   }, []);
 
-  const duration = [
-    ...(elapsed >= 3600 ? [Math.floor(elapsed / 3600)] : []),
-    Math.floor(elapsed / 60) % 60, elapsed % 60,
+  const formatElapsed = (seconds: number) => [
+    ...(seconds >= 3600 ? [Math.floor(seconds / 3600)] : []),
+    Math.floor(seconds / 60) % 60, seconds % 60,
   ].map(value => String(value).padStart(2, "0")).join(":");
+  const duration = formatElapsed(elapsed);
   const lowerHandLabel = t("Lower hand", "Bajar la mano", "Abaixar a mão");
   const activeLabel = t("Prayer in progress", "Oración en curso", "Oração em andamento");
   const count = `${participants.length} ${participants.length === 1 ? t("participant", "participante", "participante") : labels.participants.toLowerCase()}`;
@@ -1156,24 +1189,29 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
     ? t("Could not establish audio with a participant.", "No se pudo establecer audio con un participante.", "Não foi possível estabelecer áudio com um participante.")
     : waitingForPeer ? t("Connecting audio…", "Conectando audio…", "Conectando áudio…") : "";
   if (minimized) {
-    const banner = <div className={`flex min-h-14 items-center gap-1 px-2 ${minimizedCallHost
-      ? "border-b border-border bg-card text-foreground"
-      : "fixed inset-x-3 bottom-[max(76px,calc(env(safe-area-inset-bottom)+68px))] z-[160] mx-auto max-w-md rounded-full bg-card text-foreground shadow-lg"}`}>
-      <button type="button" onClick={onRestore} className="flex min-h-11 min-w-0 flex-1 items-center gap-2 text-left"
+    const audible = connected && [...speaking].some(id =>
+      id === userId ? !muted : peerStates[id] === "ready" &&
+        !blockedUsers.has(id) && !isPrayerPeerMuted(voicePolicy, id));
+    const banner = <PrayerMiniDock position={miniPosition} connected={connected} onRestore={onRestore}
+      regionLabel={t("Active prayer room", "Sala de oración activa", "Sala de oração ativa")}
+      showLabel={t("Show prayer bar", "Mostrar barra de oración", "Mostrar barra de oração")}>
+      <div className="flex min-h-14 items-center gap-1 rounded-2xl border border-[var(--pf-gold)]/30 bg-[var(--pf-black)] px-2 text-foreground shadow-lg">
+      <button data-mini-grab type="button" onClick={onRestore} className="flex min-h-11 min-w-0 flex-1 touch-none select-none items-center gap-2 rounded-xl text-left focus-visible:ring-2 focus-visible:ring-[var(--pf-gold)]"
         aria-label={t("Return to call", "Volver a la llamada", "Voltar à chamada")}>
-        <span className="flex shrink-0 -space-x-1">
-          {participants.slice(0, 2).map(person => {
-            const avatar = profiles[person.id]?.avatar_url || (person.id === userId ? userAvatar : null);
-            return <span key={person.id} className={`relative grid size-7 place-items-center rounded-full bg-[#5C061F] text-xs text-[#FFE6B2] ring-2 ${speaking.has(person.id) ? "ring-[#C39143]" : "ring-card"}`}>
-              {person.name.charAt(0).toUpperCase()}
-              {avatar && <img src={avatar} alt="" className="absolute inset-0 size-full rounded-full object-cover" onError={event => { event.currentTarget.hidden = true; }} />}
-            </span>;
-          })}
-          {participants.length > 2 && <span className="grid size-7 place-items-center rounded-full bg-secondary text-[10px]">+{participants.length - 2}</span>}
-        </span>
+        <img src={OFFICIAL_PRAYER_FIRE_LOGO} alt="Prayer & Fire" draggable={false} className="size-9 shrink-0 rounded-full object-contain" />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-xs font-semibold">{name}</span>
-          <span className="block truncate text-xs text-muted-foreground">{audioStatus || (connected ? `${count} · ${duration}` : statusLabel)}</span>
+          <span className="block truncate text-xs font-semibold" title={name}>{name}</span>
+          <span className="flex min-w-0 items-center gap-1.5 text-[11px] font-medium text-[var(--pf-gold)]">
+            <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full bg-current ${connected ? "" : "opacity-45"}`} />
+            <span className="truncate" title={audioStatus || statusLabel}>{connected ? labels.connected : statusLabel}</span>
+            {connected && <time data-prayer-elapsed className="shrink-0 tabular-nums">{formatElapsed(ownElapsed)}</time>}
+          </span>
+        </span>
+        <span role="img" data-prayer-audio-active={audible} aria-label={audible
+          ? t("Audio active", "Audio activo", "Áudio ativo")
+          : t("No current audio activity", "Sin actividad de audio", "Sem atividade de áudio")}
+          className={`hidden shrink-0 text-[var(--pf-gold)] min-[340px]:block ${audible ? "motion-safe:animate-pulse" : "opacity-45"}`}>
+          <AudioLines size={16} aria-hidden="true" />
         </span>
       </button>
       {failed ? <button type="button" className="grid size-11 shrink-0 place-items-center rounded-full bg-secondary" aria-label={labels.retry}
@@ -1182,8 +1220,10 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
         onClick={toggleMute}>{muted ? <MicOff size={17} /> : <Mic size={17} />}</button>}
       <button type="button" className="grid size-11 place-items-center rounded-full bg-red-600 text-white" aria-label={t("Leave call for me", "Salir solo yo", "Sair apenas eu")}
         onClick={onClose}><Phone size={17} className="rotate-[135deg]" /></button>
-    </div>;
-    return minimizedCallHost ? createPortal(banner, minimizedCallHost) : banner;
+      </div>
+    </PrayerMiniDock>;
+    return minimizedCallHost ? createPortal(banner, minimizedCallHost)
+      : <div className="pointer-events-none fixed inset-x-2 bottom-[max(8px,env(safe-area-inset-bottom))] z-[160] [&_[data-prayer-mini]]:pointer-events-auto">{banner}</div>;
   }
 
   return (
@@ -1222,7 +1262,7 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
                 {voicePolicy?.requests.has(person.id) &&
                   <button type="button" disabled={moderationStatus === "saving"} className="min-h-11 rounded-lg px-2 hover:bg-secondary"
                     onClick={() => void voiceAction("deny", person.id)}>{t("Decline request", "Rechazar solicitud", "Recusar pedido")}</button>}
-                {authority.admin &&
+                {authority.admin && !managedPrayerSessions &&
                   <button type="button" disabled={moderationStatus === "saving"} className="min-h-11 rounded-lg px-2 hover:bg-secondary"
                     onClick={() => void moderate(person.id, "moderator")}>{t("Make moderator", "Asignar moderador", "Nomear moderador")}</button>}
                 <button type="button" disabled={moderationStatus === "saving"} className="min-h-11 rounded-lg px-2 text-destructive hover:bg-secondary"
@@ -1322,6 +1362,28 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
             )}
           </div>
         )}
+        {connected&&sessionId&&authority.moderator&&<button type="button" className="min-h-11 rounded-xl px-3 text-destructive"
+          onClick={()=>setConfirmEnd(true)}>{t("End room for everyone","Finalizar sala para todos","Encerrar sala para todos")}</button>}
+        <AlertDialog open={confirmEnd} onOpenChange={setConfirmEnd}>
+          <AlertDialogContent className="z-[190]">
+            <AlertDialogHeader>
+              <AlertDialogTitle>{t("End room for everyone?","¿Finalizar la sala para todos?","Encerrar a sala para todos?")}</AlertDialogTitle>
+              <AlertDialogDescription>{t("This disconnects everyone in this room.","Esto desconectará a todos los participantes.","Isso desconectará todos os participantes.")}</AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>{t("Cancel","Cancelar","Cancelar")}</AlertDialogCancel>
+              <AlertDialogAction disabled={endBusy} onClick={event=>{
+                event.preventDefault();
+                if(!sessionId||endBusy||!authority.moderator)return;
+                setEndBusy(true);
+                void prayerSessionAction("end",groupId,sessionId).then(ok=>{
+                  if(ok){setConfirmEnd(false);onClose();}
+                  else setModerationStatus("error");
+                }).catch(()=>setModerationStatus("error")).finally(()=>setEndBusy(false));
+              }}>{t("End room","Finalizar sala","Encerrar sala")}</AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
         {authority.moderator && moderationStatus === "saved" && <p role="status" className="mb-1 text-center text-xs">{t("Action applied", "Acción aplicada", "Ação aplicada")}</p>}
         {authority.moderator && moderationStatus === "error" && <p role="alert" className="mb-1 text-center text-xs text-destructive">{t("Action could not be applied", "No se pudo aplicar la acción", "Não foi possível aplicar a ação")}</p>}
         {floatingReactions.length > 0 && <div aria-hidden="true" className="pointer-events-none absolute bottom-20 right-1 top-20 z-[1] w-[4.5rem] overflow-hidden">

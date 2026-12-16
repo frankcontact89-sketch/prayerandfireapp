@@ -144,11 +144,15 @@ async function saveToken(uid: string, token: string, signal: AbortSignal) {
 /** Real device acknowledgement: only called when this device actually got the message. */
 export async function ackDelivered(messageIds: string[]) {
   const ids = messageIds.filter(Boolean);
-  if (!ids.length) return;
+  if (!ids.length) return true;
   try {
-    await db.rpc("ack_message_delivery", { _message_ids: ids });
+    const modern=await db.rpc("community_record_group_receipts",{p_kind:"delivered",p_ids:ids.slice(0,60)});
+    if(!modern.error)return true;
+    if(modern.error?.code!=="PGRST202"&&modern.error?.code!=="42883")return false;
+    const {error}=await db.rpc("ack_message_delivery", { _message_ids: ids.slice(0,60) });
+    return !error;
   } catch {
-    /* offline — the next chat load acknowledges again */
+    return false;
   }
 }
 
@@ -159,7 +163,6 @@ type GroupPushOpen = { groupId: string; messageId?: string; call?: boolean };
 type PushOpen = GroupPushOpen;
 let pendingOpen: { owner: string; target: PushOpen } | null = null;
 const seenTaps = new Set<string>();
-const seenDelivery = new Set<string>();
 
 function rememberOnce(set: Set<string>, key: string) {
   if (set.has(key)) return false;
@@ -188,7 +191,6 @@ async function handleNativeNotification(notification: { id?: unknown; data?: unk
   const call = payload.kind === "call";
   if (!validId(rawGroup) && !(call && rawGroup === "community-general")) return;
   const target: PushOpen = { groupId: rawGroup, messageId, ...(call ? { call } : {}) };
-  if (messageId && rememberOnce(seenDelivery, owner + ":" + messageId)) void ackDelivered([messageId]);
   if (!tap || !openCommunity || !rememberOnce(seenTaps, owner + ":" + id)) return;
   pendingOpen = { owner, target };
   openCommunity();

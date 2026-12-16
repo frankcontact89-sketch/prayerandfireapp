@@ -15,7 +15,7 @@ interface ContentRow {
   value_pt: string | null;
 }
 
-export function AdminContent({ t }: { t: (en: string, es: string) => string }) {
+export function AdminContent({ t }: { t: (en: string, es: string, pt: string) => string }) {
   const [rows, setRows] = useState<ContentRow[]>([]);
   const [drafts, setDrafts] = useState<Record<string, Partial<ContentRow>>>({});
   const [loading, setLoading] = useState(true);
@@ -48,18 +48,18 @@ export function AdminContent({ t }: { t: (en: string, es: string) => string }) {
     }).eq("id", row.id);
     setSavingId(null);
     if (error) toast({ title: "Error", description: error.message, variant: "destructive" });
-    else { toast({ title: t("Saved", "Guardado") }); fetch(true); setDrafts((d) => { const n = { ...d }; delete n[row.id]; return n; }); }
+    else { toast({ title: t("Saved", "Guardado", "Salvo") }); fetch(true); setDrafts((d) => { const n = { ...d }; delete n[row.id]; return n; }); }
   };
 
-  if (loading) return <div className="text-center p-4">{t("Loading", "Cargando")}...</div>;
+  if (loading) return <div className="text-center p-4">{t("Loading", "Cargando", "Carregando")}...</div>;
 
   return (
     <div className="space-y-4">
       <h2 className="text-2xl font-bold flex items-center gap-2">
-        <FileText className="w-6 h-6" /> {t("Manage Home Content", "Gestionar Contenido")}
+        <FileText className="w-6 h-6" /> {t("Manage Home Content", "Gestionar Contenido", "Gerenciar Conteúdo da Página Inicial")}
       </h2>
       <p className="text-sm text-muted-foreground">
-        {t("Edit text shown on the Home screen in all 3 languages.", "Edita el texto del Inicio en los 3 idiomas.")}
+        {t("Edit text shown on the Home screen in all 3 languages.", "Edita el texto del Inicio en los 3 idiomas.", "Edite o texto exibido na página inicial nos três idiomas.")}
       </p>
 
       <div className="space-y-4">
@@ -73,7 +73,7 @@ export function AdminContent({ t }: { t: (en: string, es: string) => string }) {
                   <div className="text-xs text-muted-foreground">{row.key}</div>
                 </div>
                 <Button size="sm" onClick={() => save(row)} disabled={savingId === row.id || !drafts[row.id]}>
-                  <Save className="w-4 h-4 mr-1" />{savingId === row.id ? t("Saving...", "Guardando...") : t("Save", "Guardar")}
+                  <Save className="w-4 h-4 mr-1" />{savingId === row.id ? t("Saving...", "Guardando...", "Salvando...") : t("Save", "Guardar", "Salvar")}
                 </Button>
               </div>
               {(["en", "es", "pt"] as const).map((lang) => (
