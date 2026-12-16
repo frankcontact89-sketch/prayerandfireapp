@@ -104,7 +104,7 @@ export function AdminPanel({ t, onBack, isAdmin, loading }: AdminPanelProps) {
         </TabsContent>
 
         <TabsContent value="events" className="mt-6">
-          <AdminEvents t={t} />
+          <AdminEvents />
         </TabsContent>
 
         <TabsContent value="courses" className="mt-6">
@@ -140,7 +140,7 @@ export function AdminPanel({ t, onBack, isAdmin, loading }: AdminPanelProps) {
         </TabsContent>
 
         <TabsContent value="notifications" className="mt-6">
-          <AdminNotifications t={t} />
+          <AdminNotifications />
         </TabsContent>
       </Tabs>
     </div>

@@ -26,3 +26,26 @@ test("invalid, expired and overflowing event reminders are not scheduled", () =>
   assert.equal(eventReminderDelay("2026-12-17T12:05:00Z", now), 1000);
   assert.equal(eventReminderDelay("2026-12-17T12:11:00Z", now), 60000);
 });
+
+test("admin event input rejects repeated and nonexistent local times but converts unique times", async () => {
+  const { eventDateTimeInput, parseLocalEventDateTime } = await import("../src/lib/event-time.ts");
+  const before = process.env.TZ;
+  const withZone = (zone, fn) => {
+    try { process.env.TZ = zone; return fn(); }
+    finally { if (before === undefined) delete process.env.TZ; else process.env.TZ = before; }
+  };
+  withZone("America/New_York", () => {
+    assert.equal(eventDateTimeInput("2026-12-15T23:30:45Z"), "2026-12-15T18:30");
+    assert.deepEqual(parseLocalEventDateTime("2026-12-15T19:30"), {status:"valid",iso:"2026-12-16T00:30:00.000Z"});
+    assert.equal(parseLocalEventDateTime("2026-03-08T02:30").status,"skipped");
+    assert.equal(parseLocalEventDateTime("2026-11-01T01:30").status,"ambiguous");
+    assert.equal(parseLocalEventDateTime("2026-12-15T23:30Z").status,"invalid");
+  });
+  withZone("America/Sao_Paulo", () => {
+    assert.deepEqual(parseLocalEventDateTime("2026-12-15T19:30"), {status:"valid",iso:"2026-12-15T22:30:00.000Z"});
+  });
+  withZone("Australia/Lord_Howe", () => {
+    assert.equal(parseLocalEventDateTime("2026-04-05T01:45").status,"ambiguous");
+    assert.equal(parseLocalEventDateTime("2026-10-04T02:15").status,"skipped");
+  });
+});

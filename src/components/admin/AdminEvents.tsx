@@ -1,9 +1,12 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef, useId } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Plus, Trash2, Edit, Calendar, Users } from "lucide-react";
+import { useAppLanguage } from "@/lib/app-language";
+import { eventDateTimeInput, formatEventTime, parseLocalEventDateTime } from "@/lib/event-time";
+import { L } from "../content/lang";
 import { useToast } from "@/hooks/use-toast";
 import {
   Table,
@@ -44,7 +47,14 @@ interface Attendee {
   };
 }
 
-export function AdminEvents({ t }: { t: (en: string, es: string) => string }) {
+export function AdminEvents() {
+  const { language } = useAppLanguage();
+  const t = (en: string, es: string, pt: string) => L(language, en, es, pt);
+  const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const dateErrorId = useId();
+  const [dateError, setDateError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const pendingSave = useRef(false);
   const [events, setEvents] = useState<Event[]>([]);
   const [isOpen, setIsOpen] = useState(false);
   const [editingEvent, setEditingEvent] = useState<Event | null>(null);
@@ -71,7 +81,7 @@ export function AdminEvents({ t }: { t: (en: string, es: string) => string }) {
       .order("event_date", { ascending: true });
 
     if (error) {
-      toast({ title: "Error loading events", variant: "destructive" });
+      toast({ title: t("Could not load events", "No se pudieron cargar los eventos", "Não foi possível carregar os eventos"), variant: "destructive" });
     } else {
       setEvents(data || []);
     }
@@ -79,37 +89,56 @@ export function AdminEvents({ t }: { t: (en: string, es: string) => string }) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    
-    if (editingEvent) {
-      const { error } = await supabase
-        .from("events")
-        .update(formData)
-        .eq("id", editingEvent.id);
-
-      if (error) {
-        toast({ title: "Error updating event", variant: "destructive" });
-      } else {
-        toast({ title: "Event updated successfully" });
-        resetForm();
-        fetchEvents();
+    if (pendingSave.current) return;
+    setDateError("");
+    const { event_date: local, ...details } = formData;
+    const changed = !editingEvent || eventDateTimeInput(editingEvent.event_date) !== local;
+    let eventDate: string | undefined;
+    if (changed) {
+      const entered = parseLocalEventDateTime(local);
+      if (entered.status !== "valid") {
+        setDateError(entered.status === "ambiguous"
+          ? t("This time occurs twice because the clocks change. Choose a different time.", "Esta hora ocurre dos veces por el cambio de horario. Elige otra hora.", "Este horário ocorre duas vezes devido à mudança de hora. Escolha outro horário.")
+          : t("This time does not exist or is invalid in your device’s time zone. Choose another time.", "Esta hora no existe o no es válida en la zona horaria de tu dispositivo. Elige otra hora.", "Este horário não existe ou é inválido no fuso do seu dispositivo. Escolha outro horário."));
+        return;
       }
-    } else {
-      const { error } = await supabase
-        .from("events")
-        .insert([formData]);
+      eventDate = entered.iso;
+    }
 
-      if (error) {
-        toast({ title: "Error creating event", variant: "destructive" });
-      } else {
-        toast({ title: "Event created successfully" });
-        resetForm();
-        fetchEvents();
+    pendingSave.current = true;
+    setSaving(true);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    try {
+      // A title/location edit should never rewrite the original event instant.
+      const result = editingEvent
+        ? await supabase.from("events").update(eventDate ? {...details,event_date:eventDate} : details)
+          .eq("id", editingEvent.id).select("id").abortSignal(controller.signal).maybeSingle()
+        : await supabase.from("events").insert({...details,event_date:eventDate!}).select("id").abortSignal(controller.signal).maybeSingle();
+      if (result.error || !result.data?.id || (editingEvent && result.data.id !== editingEvent.id)) {
+        throw new Error("event_write_not_confirmed");
       }
+      toast({ title: editingEvent
+        ? t("Event updated", "Evento actualizado", "Evento atualizado")
+        : t("Event created", "Evento creado", "Evento criado") });
+      resetForm();
+      void fetchEvents();
+    } catch {
+      toast({
+        title: t("Could not save the event.", "No se pudo guardar el evento.", "Não foi possível salvar o evento."),
+        description: t("Check the event list before trying again.", "Revisa la lista de eventos antes de volver a intentarlo.", "Confira a lista de eventos antes de tentar novamente."),
+        variant: "destructive",
+      });
+    } finally {
+      clearTimeout(timer);
+      pendingSave.current = false;
+      setSaving(false);
     }
   };
 
   const resetForm = () => {
     setIsOpen(false);
+    setDateError("");
     setEditingEvent(null);
     setFormData({
       title: "",
@@ -127,9 +156,9 @@ export function AdminEvents({ t }: { t: (en: string, es: string) => string }) {
       .eq("id", id);
 
     if (error) {
-      toast({ title: "Error deleting event", variant: "destructive" });
+      toast({ title: t("Could not delete the event", "No se pudo eliminar el evento", "Não foi possível excluir o evento"), variant: "destructive" });
     } else {
-      toast({ title: "Event deleted successfully" });
+      toast({ title: t("Event deleted", "Evento eliminado", "Evento excluído") });
       fetchEvents();
     }
   };
@@ -143,7 +172,7 @@ export function AdminEvents({ t }: { t: (en: string, es: string) => string }) {
       .eq("event_id", eventId);
 
     if (error) {
-      toast({ title: "Error loading attendees", variant: "destructive" });
+      toast({ title: t("Could not load attendees", "No se pudieron cargar los asistentes", "Não foi possível carregar os participantes"), variant: "destructive" });
       return;
     }
 
@@ -169,40 +198,47 @@ export function AdminEvents({ t }: { t: (en: string, es: string) => string }) {
   return (
     <div className="space-y-4">
       <div className="flex justify-between items-center">
-        <h2 className="text-2xl font-bold">{t("Manage Events", "Administrar Eventos")}</h2>
-        <Dialog open={isOpen} onOpenChange={setIsOpen}>
+        <h2 className="text-2xl font-bold">{t("Manage Events", "Administrar Eventos", "Gerenciar eventos")}</h2>
+        <Dialog open={isOpen} onOpenChange={open => { if (!pendingSave.current) setIsOpen(open); }}>
           <DialogTrigger asChild>
             <Button onClick={resetForm}>
               <Plus className="w-4 h-4 mr-2" />
-              {t("Add Event", "Agregar Evento")}
+              {t("Add Event", "Agregar Evento", "Adicionar evento")}
             </Button>
           </DialogTrigger>
-          <DialogContent className="max-w-2xl">
+          <DialogContent className="w-[calc(100%-1.5rem)] max-w-2xl max-h-[calc(100dvh-2rem)] overflow-y-auto">
             <DialogHeader>
               <DialogTitle>
-                {editingEvent ? t("Edit Event", "Editar Evento") : t("Add Event", "Agregar Evento")}
+                {editingEvent ? t("Edit Event", "Editar Evento", "Editar evento") : t("Add Event", "Agregar Evento", "Adicionar evento")}
               </DialogTitle>
             </DialogHeader>
             <form onSubmit={handleSubmit} className="space-y-4">
               <Input
-                placeholder={t("Title", "Título")}
+                placeholder={t("Title", "Título", "Título")}
                 value={formData.title}
                 onChange={(e) => setFormData({ ...formData, title: e.target.value })}
                 required
               />
               <Textarea
-                placeholder={t("Description", "Descripción")}
+                placeholder={t("Description", "Descripción", "Descrição")}
                 value={formData.description}
                 onChange={(e) => setFormData({ ...formData, description: e.target.value })}
               />
               <Input
                 type="datetime-local"
+                aria-label={t("Date and time", "Fecha y hora", "Data e hora")}
+                aria-describedby={dateErrorId}
+                aria-invalid={!!dateError}
                 value={formData.event_date}
-                onChange={(e) => setFormData({ ...formData, event_date: e.target.value })}
+                onChange={(e) => { setDateError(""); setFormData({ ...formData, event_date: e.target.value }); }}
                 required
               />
+              <div id={dateErrorId} className="text-xs text-muted-foreground">
+                {t("Device time zone", "Zona horaria del dispositivo", "Fuso horário do dispositivo")}: {localZone}
+                {dateError && <p role="alert" className="mt-1 text-destructive">{dateError}</p>}
+              </div>
               <Input
-                placeholder={t("Location", "Ubicación")}
+                placeholder={t("Location", "Ubicación", "Local")}
                 value={formData.location}
                 onChange={(e) => setFormData({ ...formData, location: e.target.value })}
               />
@@ -211,10 +247,10 @@ export function AdminEvents({ t }: { t: (en: string, es: string) => string }) {
                   checked={formData.is_online}
                   onCheckedChange={(checked) => setFormData({ ...formData, is_online: checked })}
                 />
-                <label>{t("Online Event", "Evento En Línea")}</label>
+                <label>{t("Online Event", "Evento En Línea", "Evento on-line")}</label>
               </div>
-              <Button type="submit" className="w-full">
-                {editingEvent ? t("Update", "Actualizar") : t("Create", "Crear")}
+              <Button type="submit" className="w-full min-h-11" disabled={saving}>
+                {editingEvent ? t("Update", "Actualizar", "Atualizar") : t("Create", "Crear", "Criar")}
               </Button>
             </form>
           </DialogContent>
@@ -225,11 +261,11 @@ export function AdminEvents({ t }: { t: (en: string, es: string) => string }) {
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>{t("Title", "Título")}</TableHead>
-              <TableHead>{t("Date", "Fecha")}</TableHead>
-              <TableHead>{t("Location", "Ubicación")}</TableHead>
-              <TableHead>{t("Type", "Tipo")}</TableHead>
-              <TableHead>{t("Actions", "Acciones")}</TableHead>
+              <TableHead>{t("Title", "Título", "Título")}</TableHead>
+              <TableHead>{t("Date", "Fecha", "Data")}</TableHead>
+              <TableHead>{t("Location", "Ubicación", "Local")}</TableHead>
+              <TableHead>{t("Type", "Tipo", "Tipo")}</TableHead>
+              <TableHead>{t("Actions", "Acciones", "Ações")}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -239,12 +275,12 @@ export function AdminEvents({ t }: { t: (en: string, es: string) => string }) {
                 <TableCell>
                   <span className="flex items-center gap-1">
                     <Calendar className="w-4 h-4" />
-                    {new Date(event.event_date).toLocaleDateString()}
+                    <time dateTime={event.event_date}>{formatEventTime(event.event_date, language) ?? "–"}</time>
                   </span>
                 </TableCell>
                 <TableCell>{event.location || "-"}</TableCell>
                 <TableCell>
-                  {event.is_online ? t("Online", "En Línea") : t("In-Person", "Presencial")}
+                  {event.is_online ? t("Online", "En Línea", "On-line") : t("In-Person", "Presencial", "Presencial")}
                 </TableCell>
                 <TableCell>
                   <div className="flex flex-col sm:flex-row gap-2">
@@ -252,11 +288,12 @@ export function AdminEvents({ t }: { t: (en: string, es: string) => string }) {
                       size="sm"
                       variant="outline"
                       onClick={() => {
+                        setDateError("");
                         setEditingEvent(event);
                         setFormData({
                           title: event.title,
                           description: event.description || "",
-                          event_date: event.event_date,
+                          event_date: eventDateTimeInput(event.event_date),
                           location: event.location || "",
                           is_online: event.is_online,
                         });
@@ -264,7 +301,7 @@ export function AdminEvents({ t }: { t: (en: string, es: string) => string }) {
                       }}
                     >
                       <Edit className="w-4 h-4 mr-1" />
-                      {t("Edit", "Editar")}
+                      {t("Edit", "Editar", "Editar")}
                     </Button>
                     <Button
                       size="sm"
@@ -272,7 +309,7 @@ export function AdminEvents({ t }: { t: (en: string, es: string) => string }) {
                       onClick={() => fetchAttendees(event.id, event.title)}
                     >
                       <Users className="w-4 h-4 mr-1" />
-                      {t("Attendees", "Asistentes")} ({event.rsvp_count || 0})
+                      {t("Attendees", "Asistentes", "Participantes")} ({event.rsvp_count || 0})
                     </Button>
                     <Button
                       size="sm"
@@ -280,7 +317,7 @@ export function AdminEvents({ t }: { t: (en: string, es: string) => string }) {
                       onClick={() => handleDelete(event.id)}
                     >
                       <Trash2 className="w-4 h-4 mr-1" />
-                      {t("Delete", "Borrar")}
+                      {t("Delete", "Borrar", "Excluir")}
                     </Button>
                   </div>
                 </TableCell>
@@ -296,13 +333,13 @@ export function AdminEvents({ t }: { t: (en: string, es: string) => string }) {
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Users className="w-5 h-5" />
-              {t("Attendees for", "Asistentes para")} {selectedEventTitle}
+              {t("Attendees for", "Asistentes para", "Participantes de")} {selectedEventTitle}
             </DialogTitle>
           </DialogHeader>
           <ScrollArea className="max-h-[400px]">
             {selectedEventAttendees.length === 0 ? (
               <p className="text-muted-foreground text-center py-4">
-                {t("No attendees yet", "Sin asistentes aún")}
+                {t("No attendees yet", "Sin asistentes aún", "Ainda não há participantes")}
               </p>
             ) : (
               <div className="space-y-2">
@@ -313,7 +350,7 @@ export function AdminEvents({ t }: { t: (en: string, es: string) => string }) {
                   >
                     <div>
                       <p className="font-medium">
-                        {attendee.profile?.username || t("Unknown User", "Usuario Desconocido")}
+                        {attendee.profile?.username || t("Unknown User", "Usuario Desconocido", "Usuário desconhecido")}
                       </p>
                       <p className="text-sm text-muted-foreground">
                         {attendee.profile?.email || "-"}
