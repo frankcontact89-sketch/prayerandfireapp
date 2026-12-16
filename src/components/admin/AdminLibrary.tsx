@@ -17,6 +17,7 @@ export function AdminLibrary() {
   const [rows, setRows] = useState<any[]>([]);
   const [drafts, setDrafts] = useState<Record<string, any>>({});
   const [loading, setLoading] = useState(true);
+  const [publishing, setPublishing] = useState(false);
   const { toast } = useToast();
 
   const fetchRows = async () => {
@@ -49,8 +50,25 @@ export function AdminLibrary() {
   };
 
   const togglePub = async (row: any) => {
-    await supabase.from("library_articles").update({ is_published: !row.is_published }).eq("id", row.id);
-    fetchRows();
+    if (publishing) return;
+    const desired = !row.is_published;
+    const controller = new AbortController();
+    const deadline = window.setTimeout(() => controller.abort(), 8000);
+    setPublishing(true);
+    try {
+      const { data, error } = await supabase.from("library_articles")
+        .update({ is_published: desired }).eq("id", row.id)
+        .select("id,is_published").abortSignal(controller.signal).single();
+      if (error || data?.id !== row.id || data?.is_published !== desired) {
+        throw new Error("Publication not confirmed");
+      }
+      setRows(current => current.map(item => item.id === row.id ? { ...item, is_published: desired } : item));
+    } catch {
+      toast({ title: "Publication status not confirmed", description: "Check the connection and try again. Your draft edit is still here.", variant: "destructive" });
+    } finally {
+      window.clearTimeout(deadline);
+      setPublishing(false);
+    }
   };
 
   const remove = async (row: any) => {
@@ -90,7 +108,7 @@ export function AdminLibrary() {
                   value={val("order_index")} onChange={(e) => setField(row.id, "order_index", parseInt(e.target.value) || 0)} />
               </div>
               <div className="flex gap-2">
-                <Button size="sm" variant="outline" onClick={() => togglePub(row)}>
+                <Button size="sm" variant="outline" disabled={publishing} onClick={() => togglePub(row)}>
                   {row.is_published ? <><Eye className="w-4 h-4 mr-1" />Published</> : <><EyeOff className="w-4 h-4 mr-1" />Draft</>}
                 </Button>
                 <Button size="sm" onClick={() => save(row)} disabled={!drafts[row.id]}>

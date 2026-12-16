@@ -39,6 +39,8 @@ test("only the verified primary account with a live admin role can open the orig
         let verifiedIdentity = 0;
         let grant = role;
         const adminWrites = [];
+        const article = { id:"70000000-0000-4000-8000-000000000003", slug:"fixture-article", category:"articles", title_en:"Fixture article", is_published:false };
+        let publicationAttempts = 0;
         await page.routeWebSocket("**/*", socket => socket.close());
         await page.route("**/*", async route => {
           const req = route.request();
@@ -69,6 +71,18 @@ test("only the verified primary account with a live admin role can open the orig
           }
           if (key === "profiles") rows = [{ id, username: "Synthetic account", avatar_url: null }];
           if (req.method() !== "GET" && req.method() !== "HEAD" && !url.pathname.includes("/rpc/")) adminWrites.push(url.pathname);
+          if (key === "library_articles") {
+            if (req.method() === "PATCH") {
+              assert.equal(id, owner);
+              assert.equal(url.searchParams.get("id"), "eq." + article.id);
+              assert.deepEqual(req.postDataJSON(), { is_published: true });
+              publicationAttempts++;
+              if (publicationAttempts <= 2) return route.fulfill({ status: publicationAttempts === 1 ? 403 : 406, headers, json: { message:"Synthetic publication refusal" } });
+              article.is_published = true;
+              return route.fulfill({ status: 200, headers, json:{id:article.id,is_published:true} });
+            }
+            rows = [article];
+          }
           if (req.method() === "HEAD") return route.fulfill({ status: 200, headers });
           return route.fulfill({ status: 200, headers, json: req.headers().accept?.includes("vnd.pgrst.object") ? (rows[0] ?? null) : rows });
         });
@@ -91,6 +105,21 @@ test("only the verified primary account with a live admin role can open the orig
           assert.equal(await page.getByText("100%", { exact: true }).count(), 0);
           await page.getByRole("button",{name:"Back",exact:true}).click();
           assert.equal(roleCalls, 1, "Settings and the panel share one verified check");
+          await page.getByRole("tab", {name:"Library", exact:true}).click();
+          const draftButton = page.getByRole("button", {name:"Draft",exact:true});
+          const titleField = page.getByPlaceholder("Title EN", {exact:true});
+          await titleField.fill("Unsaved fixture edit");
+          for (let i=0;i<2;i++) {
+            await draftButton.click();
+            await page.getByText("Publication status not confirmed", {exact:true}).first().waitFor({timeout:4000});
+            assert.equal(article.is_published,false);
+            assert.equal(await titleField.inputValue(),"Unsaved fixture edit");
+            await page.waitForFunction(() => [...document.querySelectorAll("button")].some(b => b.textContent.trim() === "Draft" && !b.disabled));
+          }
+          await draftButton.click();
+          await page.getByRole("button", {name:"Published",exact:true}).waitFor({timeout:6000});
+          assert.equal(publicationAttempts,3);
+          assert.equal(await titleField.inputValue(),"Unsaved fixture edit");
           grant = "moderator";
           await page.evaluate(() => window.dispatchEvent(new Event("focus")));
           await locked.waitFor({ timeout: 7000 });
@@ -109,7 +138,8 @@ test("only the verified primary account with a live admin role can open the orig
           assert.equal(roleCalls, id === owner && serverId === owner ? 1 : 0);
         }
         assert.equal(pinned, true);
-        assert.deepEqual(adminWrites, []);
+        assert.deepEqual(adminWrites, id === owner && serverId === owner && role === "admin"
+          ? Array(3).fill("/rest/v1/library_articles") : []);
       } finally { await context.close(); }
     }
   } finally { await browser.close(); }
