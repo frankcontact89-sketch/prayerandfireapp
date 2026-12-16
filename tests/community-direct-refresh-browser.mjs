@@ -99,6 +99,11 @@ test("Community private chat serializes reconnect refreshes and retains confirme
     });
     await page.goto(base);
     await page.getByRole("button", { name: "Community", exact: true }).click({ timeout: 8000 });
+    const options = page.getByRole("button", { name: "Chat options", exact: true });
+    await options.click({ timeout: 8000 });
+    assert.equal(await page.getByRole("button", { name: /favorite/i }).count(), 0);
+    assert.equal(await page.getByRole("button", { name: "Archive", exact: true }).count(), 1);
+    await options.click();
     await page.getByRole("button").filter({ hasText: "Fixture private contact" }).click({ timeout: 8000 });
     const withinDeadline = async (operation, label) => {
       let timer;

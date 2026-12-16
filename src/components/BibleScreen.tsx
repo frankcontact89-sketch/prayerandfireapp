@@ -117,20 +117,27 @@ type Favorite = {
   translation: string;
   book: string;
   chapter: number;
-  verse: number;
+  verse: number | null;
   text: string;
+  abbrev?: string;
 };
 
-function loadFavorites(): Favorite[] {
+function loadFavorites(favoritesKey: string | null): Favorite[] {
   try {
-    return JSON.parse(localStorage.getItem(FAV_KEY) || "[]");
+    const stored = favoritesKey ? JSON.parse(localStorage.getItem(favoritesKey) || "[]") : [];
+    return Array.isArray(stored) ? stored : [];
   } catch {
     return [];
   }
 }
 
-function saveFavorites(favorites: Favorite[]) {
-  localStorage.setItem(FAV_KEY, JSON.stringify(favorites));
+// Unscoped favorites from older builds have no verifiable owner. Keep the
+// original bytes untouched and do not expose or claim them for any account.
+function hasUnassignedFavorites() {
+  try {
+    const stored = JSON.parse(localStorage.getItem(FAV_KEY) || "[]");
+    return Array.isArray(stored) && stored.length > 0;
+  } catch { return false; }
 }
 
 function loadNotes(): Record<string, string> {
@@ -161,6 +168,7 @@ const APP_LANG_TO_BIBLE: Record<string, string> = { en: "kjv", es: "rvr", pt: "a
 const BIBLE_TO_BOOK_LANG: Record<string, "en" | "es" | "pt"> = { kjv: "en", rvr: "es", aa: "pt" };
 
 interface BibleScreenProps {
+  favoritesAccountId?: string;
   t?: (key: any) => string;
   language?: string;
   initialRef?: { abbrev: string; chapter: number; verse: number; nonce: number } | null;
@@ -168,7 +176,7 @@ interface BibleScreenProps {
   onExitToOrigin?: () => void;
 }
 
-export function BibleScreen({ t, language, initialRef, onInitialRefApplied, onExitToOrigin, onReadingChange }: BibleScreenProps & { onReadingChange?: (reading: boolean) => void } = {}) {
+export function BibleScreen({ favoritesAccountId, t, language, initialRef, onInitialRefApplied, onExitToOrigin, onReadingChange }: BibleScreenProps & { onReadingChange?: (reading: boolean) => void } = {}) {
   const [translation, setTranslation] = useState(() => {
     const stored = localStorage.getItem(LANG_KEY);
     const appTranslation = language ? APP_LANG_TO_BIBLE[language] : null;
@@ -204,6 +212,8 @@ export function BibleScreen({ t, language, initialRef, onInitialRefApplied, onEx
   );
 
   const [books, setBooks] = useState<Book[] | null>(null);
+  const [loadedTranslation, setLoadedTranslation] = useState<string | null>(null);
+  const [pendingSavedChapter, setPendingSavedChapter] = useState<Favorite | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [audioUnavailable, setAudioUnavailable] = useState(false);
@@ -222,7 +232,9 @@ export function BibleScreen({ t, language, initialRef, onInitialRefApplied, onEx
   const [bookIdx, setBookIdx] = useState(() => Number(localStorage.getItem(BOOK_KEY) || 0));
   const [chapterIdx, setChapterIdx] = useState(() => Number(localStorage.getItem(CHAPTER_KEY) || 0));
   const [query, setQuery] = useState("");
-  const [favorites, setFavorites] = useState<Favorite[]>(loadFavorites);
+  const favoritesKey = favoritesAccountId ? `${FAV_KEY}:account:${favoritesAccountId}` : null;
+  const [favorites, setFavorites] = useState<Favorite[]>(() => loadFavorites(favoritesKey));
+  const [favoritesSaveError, setFavoritesSaveError] = useState(false);
   const [notes, setNotes] = useState<Record<string, string>>(loadNotes);
   const [openNoteKey, setOpenNoteKey] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState("");
@@ -271,6 +283,7 @@ export function BibleScreen({ t, language, initialRef, onInitialRefApplied, onEx
       .then((data) => {
         if (cancelled) return;
         setBooks(data);
+        setLoadedTranslation(translation);
         setBookIdx((prev) => Math.min(prev, data.length - 1));
         setLoading(false);
       })
@@ -311,6 +324,19 @@ export function BibleScreen({ t, language, initialRef, onInitialRefApplied, onEx
 
   const currentBook = books?.[bookIdx];
   const currentVerses = currentBook?.chapters?.[chapterIdx] || [];
+  useEffect(() => {
+    if (!pendingSavedChapter || !books || loadedTranslation !== pendingSavedChapter.translation) return;
+    const index = books.findIndex(book => book.abbrev === pendingSavedChapter.abbrev);
+    if (index >= 0 && books[index].chapters[pendingSavedChapter.chapter - 1]) {
+      stopSpeech();
+      setIsSpeaking(false);
+      setBookIdx(index);
+      setChapterIdx(pendingSavedChapter.chapter - 1);
+      setVerseIdx(0);
+      setView("verses");
+    }
+    setPendingSavedChapter(null);
+  }, [books, loadedTranslation, pendingSavedChapter]);
 
   // When an external Bible reference is requested (e.g. tapping a link
   // inside an article), jump to that book/chapter/verse using the current
@@ -418,21 +444,33 @@ export function BibleScreen({ t, language, initialRef, onInitialRefApplied, onEx
   }, [query, books]);
 
   const toggleFavorites = (verses: Favorite[]) => {
-    const next = [...favorites];
+    if (!favoritesKey) return;
+    const next = loadFavorites(favoritesKey);
     for (const verse of verses) {
       const index = next.findIndex((item) =>
         item.translation === verse.translation &&
-        item.book === verse.book &&
+        (verse.verse === null ? item.abbrev === verse.abbrev : item.book === verse.book) &&
         item.chapter === verse.chapter &&
         item.verse === verse.verse,
       );
       if (index === -1) next.unshift(verse);
       else next.splice(index, 1);
     }
-    saveFavorites(next);
-    setFavorites(next);
+    try {
+      localStorage.setItem(favoritesKey, JSON.stringify(next));
+      setFavorites(next);
+      setFavoritesSaveError(false);
+    } catch {
+      setFavoritesSaveError(true);
+    }
   };
   const toggleFavorite = (verse: Favorite) => toggleFavorites([verse]);
+  const chapterFavorite = currentBook && loadedTranslation === translation && currentVerses.length
+    ? { translation, book: bookName(currentBook), abbrev: currentBook.abbrev, chapter: chapterIdx + 1, verse: null, text: "" }
+    : null;
+  const chapterIsFavorite = chapterFavorite && favorites.some(item =>
+    item.verse === null && item.translation === translation && item.abbrev === chapterFavorite.abbrev && item.chapter === chapterFavorite.chapter);
+
 
   const isFav = (book: string, chapter: number, verse: number) =>
     favorites.some(
@@ -892,6 +930,7 @@ export function BibleScreen({ t, language, initialRef, onInitialRefApplied, onEx
 
   return (
     <div className={`${pageBg}`}>
+      {favoritesSaveError && <p role="alert" className="mx-4 mt-3 text-sm">{tr("bible_favorites_save_error", "Favorites could not be saved. Try again.")}</p>}
       {!showReaderSettings && audioUnavailable && <div className="mx-4 mt-3">{audioError}</div>}
       <div>
         {view === "books" && (
@@ -1196,6 +1235,9 @@ export function BibleScreen({ t, language, initialRef, onInitialRefApplied, onEx
             <Header title={tr("favorites", "Favorites")} onBack={() => setView("books")} />
 
             <div className="px-4 sm:px-5 pt-4 pb-8 max-w-[720px] mx-auto space-y-2">
+              {hasUnassignedFavorites() && (
+                <p role="status" className="text-sm">{tr("bible_favorites_unassigned", "Earlier favorites are still stored on this device but are not linked to a verified account.")}</p>
+              )}
               {favorites.length === 0 && (
                 <div className="text-center pt-12">
                   <Star className="w-10 h-10 text-zinc-500 mx-auto mb-3" />
@@ -1206,13 +1248,18 @@ export function BibleScreen({ t, language, initialRef, onInitialRefApplied, onEx
               {favorites.map((favorite, index) => (
                 <div key={index} className={`rounded-xl border p-4 ${card}`}>
                   <p className="text-[#E5BB70] text-xs font-bold mb-1.5">
-                    {favorite.book} {favorite.chapter}:{favorite.verse} · {favorite.translation.toUpperCase()}
+                    {favorite.book} {favorite.chapter}{favorite.verse === null ? "" : `:${favorite.verse}`} · {favorite.translation.toUpperCase()}
                   </p>
 
-                  <p className="text-[15px] leading-relaxed">{favorite.text}</p>
+                  {favorite.verse === null ? (
+                    <button type="button" className="min-h-11 underline" onClick={() => {
+                      setPendingSavedChapter(favorite);
+                      setTranslation(favorite.translation);
+                    }}>{tr("bible_open_saved_chapter", "Open chapter")}</button>
+                  ) : <p className="text-[15px] leading-relaxed">{favorite.text}</p>}
 
                   <div className="flex items-center justify-end gap-4 mt-3">
-                    <button onClick={() => toggleFavorite(favorite)} className="text-[#E5BB70]">
+                    <button onClick={() => toggleFavorite(favorite)} aria-label={tr("bible_remove_saved", "Remove from Bible favorites")} className="min-h-11 rounded-lg px-3 text-[#E5BB70]">
                       <Star className="w-5 h-5" fill="currentColor" />
                     </button>
                   </div>
@@ -1364,13 +1411,18 @@ export function BibleScreen({ t, language, initialRef, onInitialRefApplied, onEx
         <div className="fixed inset-0 z-50 bg-black/70 flex items-end" onClick={() => setShowBibleMenu(false)}>
           <div
             onClick={(e) => e.stopPropagation()}
-            className={`w-full rounded-t-2xl p-4 pb-[calc(env(safe-area-inset-bottom)+20px)] ${
+            className={`w-full rounded-t-2xl p-4 pb-[calc(env(safe-area-inset-bottom)+20px)] max-h-[85vh] overflow-y-auto ${
               isDay ? "bg-white text-zinc-950" : "bg-zinc-950 text-white"
             }`}
           >
             <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-zinc-500/40" />
             <div className="grid grid-cols-1 gap-1">
               {[
+                ...(chapterFavorite ? [{
+                  icon: <Star className="w-5 h-5" fill={chapterIsFavorite ? "currentColor" : "none"} />,
+                  label: chapterIsFavorite ? tr("bible_remove_saved_chapter", "Remove saved chapter") : tr("bible_save_chapter", "Save chapter"),
+                  onClick: () => { toggleFavorite(chapterFavorite); setShowBibleMenu(false); },
+                }] : []),
                 {
                   icon: <Search className="w-5 h-5" />,
                   label: tr("bible_search", "Search the Bible"),

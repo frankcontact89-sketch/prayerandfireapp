@@ -24,7 +24,6 @@ import { ReadingPlansScreen } from "@/components/ReadingPlansScreen";
 import { ReadingPlanDetailScreen } from "@/components/ReadingPlanDetailScreen";
 import { ChristianLibraryScreen, AbbaAcademyPortalScreen } from "@/components/ChristianLibraryScreen";
 import { LibraryArticleScreen } from "@/components/LibraryArticleScreen";
-import { FavoritesScreen } from "@/components/FavoritesScreen";
 
 import { isIsolatedAuth, supabase } from "@/integrations/supabase/client";
 import { withAuthDeadline } from "@/lib/auth-connection";
@@ -673,6 +672,8 @@ export default function Index() {
         {page === "home" && <HomeScreen t={t} language={language} onOpenPrayerRoom={() => navigate("/community", { state: { openGeneralPrayerPrompt: true } })} />}
         {page === "bible" && (
           <BibleScreen
+            key={user.id}
+            favoritesAccountId={user.id}
             t={t}
             language={language}
             initialRef={pendingBibleRef}
@@ -745,13 +746,6 @@ export default function Index() {
         )}
         {page === "abba-academy" && (
           <AbbaAcademyPortalScreen onBack={() => setPage("home")} language={language} />
-        )}
-        {page === "favorites" && (
-          <FavoritesScreen
-            onBack={() => setPage("home")}
-            language={language}
-            onOpen={(p) => setPage(p)}
-          />
         )}
         {page.startsWith("article:") && (
           <LibraryArticleScreen

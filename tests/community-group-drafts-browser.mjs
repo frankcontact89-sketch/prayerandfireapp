@@ -76,6 +76,7 @@ test("group navigation keeps draft text in its own group and clears only the con
     await openGroup(0);
     await page.getByText(original.body, {exact:true}).waitFor({timeout:6000});
     await page.locator("main").getByRole("button",{name:"Message options",exact:true}).click();
+    await button("Star message").waitFor({state:"visible",timeout:6000});
     await button("Reply").click();
     await page.getByText("Replying to You", { exact: true }).waitFor({ timeout:6000 });
     await composer.fill("Draft intended for A only");
