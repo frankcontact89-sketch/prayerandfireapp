@@ -6,6 +6,7 @@ export const CallContext = createContext<{
   activeRoomId?: string;
   connectedRoomId?: string;
   openCall: (call: Call, startMinimized?: boolean) => void;
+  closeGroupCall: (groupId: string) => void;
   channelClosed: MutableRefObject<Promise<unknown>>;
 } | null>(null);
 

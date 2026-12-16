@@ -322,7 +322,14 @@ export default function VoiceRoom({ groupId, name, userId, userName, userAvatar,
     const revision = ++voiceRevision.current;
     const query = supabase.rpc("prayer_room_controls", { _room: groupId });
     const { data, error } = await (typeof AbortSignal.timeout === "function" ? query.abortSignal(AbortSignal.timeout(2500)) : query);
-    if (cancelled() || revision !== voiceRevision.current || error || !data) return false;
+    if (cancelled() || revision !== voiceRevision.current) return false;
+    if (error?.code === "42501") {
+      stopCapture();
+      reconnectOnOnline.current = false;
+      closeRoomRef.current();
+      return false;
+    }
+    if (error || !data) return false;
     if (import.meta.env.VITE_PF_PRAYERS_INTERNAL !== "1") {
       const policy = readPrayerVoicePolicy(data);
       if (policy) {

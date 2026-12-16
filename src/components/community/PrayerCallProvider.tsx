@@ -29,8 +29,12 @@ export default function PrayerCallProvider({ children }: { children: ReactNode }
     if (!call) setCall(next);
     setMinimized(startMinimized);
   }, [call]);
+  const closeGroupCall = useCallback((groupId: string) => {
+    setCall(current => current?.groupId === groupId ? null : current);
+    setPending(current => current?.groupId === groupId ? null : current);
+  }, []);
   const t = (en: string, es: string, pt: string) => language === "es" ? es : language === "pt" ? pt : en;
-  return <CallContext.Provider value={{ activeRoomId: call?.groupId, connectedRoomId: call?.groupId === connectedRoomId ? connectedRoomId : undefined, openCall, channelClosed, setMinimizedCallHost }}>
+  return <CallContext.Provider value={{ activeRoomId: call?.groupId, connectedRoomId: call?.groupId === connectedRoomId ? connectedRoomId : undefined, openCall, closeGroupCall, channelClosed, setMinimizedCallHost }}>
     {children}
     {call && <VoiceRoom key={call.groupId} {...call} language={language} channelClosed={channelClosed} minimized={minimized} minimizedCallHost={minimizedCallHost} onConnectedRoomChange={setConnectedRoomId}
       onMinimize={() => setMinimized(true)} onRestore={() => setMinimized(false)} onClose={() => setCall(null)} />}

@@ -184,7 +184,7 @@ Deno.serve(async (req) => {
     if (!messageId) return json({ error: "BAD_REQUEST" }, 400);
     const { data: msg } = await admin
       .from("community_messages")
-      .select("id, group_id, sender_id, body, media_type, deleted_at")
+      .select("id, group_id, sender_id, deleted_at")
       .eq("id", messageId)
       .maybeSingle();
     if (!msg || msg.deleted_at) return json({ error: "NOT_FOUND" }, 404);
@@ -196,36 +196,16 @@ Deno.serve(async (req) => {
       if (!isAdmin) return json({ error: "NO_PERMISSION" }, 403);
     }
 
+    const { data: actorMembership, error: membershipError } = await admin
+      .from("community_group_members").select("user_id").eq("group_id", msg.group_id).eq("user_id", user.id).maybeSingle();
+    if (membershipError) return json({ error: "MEMBERSHIP_CHECK_FAILED" }, 503);
+    if (!actorMembership) return json({ error: "NO_PERMISSION" }, 403);
     const { data: targets, error: targetsError } = await admin.rpc("community_push_targets", { _message_id: msg.id });
     if (targetsError) return json({ error: "MESSAGE_TARGETS_FAILED" }, 503);
     recipients = (targets ?? []).map((r: any) => r.user_id);
 
-    const { data: g } = await admin.from("community_groups").select("name").eq("id", msg.group_id).maybeSingle();
-    const { data: sender } = await admin.from("profiles").select("username, email").eq("id", msg.sender_id).maybeSingle();
-    const senderName = sender?.username || sender?.email?.split("@")[0] || "Member";
-    const preview = msg.body?.slice(0, 140) || (msg.media_type ? "Sent an attachment" : "");
-    title = g?.name ?? "Prayer & Fire";
-    bodyText = kind === "pinned" ? `📌 ${senderName}: ${preview}` : `${senderName}: ${preview}`;
+    bodyText = kind === "pinned" ? "A group message was pinned" : "New group message";
     deepLink = { group_id: msg.group_id, message_id: msg.id };
-
-    // @mentions get their own headline for the people named in the message.
-    if (kind === "message" && msg.body?.includes("@")) {
-      const mentioned = new Set(
-        (msg.body.match(/@([\p{L}\w.]+)/gu) ?? []).map((m: string) => m.slice(1).toLowerCase()),
-      );
-      if (mentioned.size && recipients.length) {
-        const { data: profs } = await admin.from("profiles").select("id, username, email").in("id", recipients);
-        const mentionedIds = (profs ?? [])
-          .filter((p: any) => {
-            const handle = (p.username || p.email?.split("@")[0] || "").replace(/\s+/g, "").toLowerCase();
-            return handle && mentioned.has(handle);
-          })
-          .map((p: any) => p.id);
-        if (mentionedIds.length) {
-          (deepLink as any).mentions = mentionedIds.join(",");
-        }
-      }
-    }
   }
 
   if (!recipients.length) return json({ configured: apnsConfigured, recipients: 0, dispatched: 0 });

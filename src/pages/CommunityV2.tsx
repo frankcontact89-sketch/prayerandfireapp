@@ -13,8 +13,6 @@ import{ArrowLeft,Ban,Bell,BellOff,Camera,Check,CheckCheck,Clock,Copy,FileText,Fl
 import{supabase}from"@/integrations/supabase/client";
 import { useBrandLogo } from "@/hooks/useBrandLogo";
 import CreateGroupModal,{type CreatedGroup}from"@/components/community/CreateGroupModal";
-import { Capacitor } from "@capacitor/core";
-import { Share } from "@capacitor/share";
 import AccessGate from"@/components/community/AccessGate";
 import CommunityAdminPanel from"@/components/community/CommunityAdminPanel";
 import MembersModal from"@/components/community/MembersModal";
@@ -25,7 +23,6 @@ import { GENERAL_PRAYER_ROOM_ID, GENERAL_PRAYER_ROOM_NAME } from "@/components/c
 import { usePrayerCall } from "@/components/community/usePrayerCall";
 import ReactionEmojiPicker from"@/components/community/ReactionEmojiPicker";
 import ImageViewer from"@/components/community/ImageViewer";
-import ChatAppearanceModal,{readChatPrefs,wallpaperCss,type ChatPrefs}from"@/components/community/ChatAppearanceModal";
 import { useAppLanguage } from "@/lib/app-language";
 import{dict}from"@/components/community/i18n";
 import{isBlockedContent}from"@/lib/content-filter";
@@ -38,9 +35,6 @@ import{ackDelivered,pushPreferred,resumePush,takePushOpen}from"@/lib/push";
 type GroupPreview={own:boolean; name?:string; body?:string; media:boolean};
 type Group=CreatedGroup&{preview?:GroupPreview;stamp?:string;role?:string;createdBy?:string;muted?:boolean;mutedUntil?:string|null;archived?:boolean;memberCount?:number;description?:string};
 // Process memory only: no message bodies, expiring media links or cached permissions.
-let inboxCache:{uid:string;stamp:number;groups:Group[]}|null=null;
-const inboxTtl=30_000;
-type DiscoverGroup={id:string;name:string;description?:string|null;avatar?:string;memberCount:number};
 type Msg={id:string;sender_id:string;body?:string|null;media_url?:string|null;media_type?:string|null;created_at:string;deleted_at?:string|null;starred?:boolean;reply_to?:string|null;pinned_at?:string|null;mine?:boolean;url?:string};
 type ChatMediaScope={
  uid:string; groupId:string; visible:Map<string,string>;
@@ -81,19 +75,11 @@ export default function CommunityV2(){
  const savedLabel=lang==="es"?"Cambios guardados":lang==="pt"?"Alterações salvas":"Changes saved";
  const photoUpdatedLabel=lang==="es"?"Foto actualizada":lang==="pt"?"Foto atualizada":"Photo updated";
  const actionFailedLabel=lang==="es"?"No se pudo completar la acción":lang==="pt"?"Não foi possível concluir a ação":"Could not complete the action";
- const ownerLeaveBlockedLabel=lang==="es"?"El propietario del grupo no puede salir. Transfiere la propiedad o elimina el grupo.":lang==="pt"?"O proprietário do grupo não pode sair. Transfira a propriedade ou exclua o grupo.":"The group owner cannot leave. Transfer ownership or delete the group.";
  const leaveConfirmBody=lang==="es"?"¿Seguro que quieres salir de este grupo?":lang==="pt"?"Tem certeza de que deseja sair deste grupo?":"Are you sure you want to leave this group?";
  const archivedLabel=lang==="es"?"Archivados":lang==="pt"?"Arquivados":"Archived";
  const activeLabel=lang==="es"?"Activos":lang==="pt"?"Ativos":"Active";
  const unarchiveLabel=lang==="es"?"Desarchivar":lang==="pt"?"Desarquivar":"Unarchive";
  const L=(en:string,es:string,pt:string)=>lang==="es"?es:lang==="pt"?pt:en;
- const inviteLinkLabel=L("Invite link","Enlace de invitación","Link de convite");
- const inviteLinkReadyLabel=L("Invite link ready to share","Enlace de invitación listo para compartir","Link de convite pronto para compartilhar");
- const inviteLinkCopiedLabel=L("Invite link copied","Enlace copiado","Link copiado");
- const inviteJoinedLabel=L("You joined the group","Te uniste al grupo","Você entrou no grupo");
- const inviteAlreadyLabel=L("You are already in this group","Ya estás en este grupo","Você já está neste grupo");
- const inviteInvalidLabel=L("This invite link is no longer valid","Este enlace ya no es válido","Este link não é mais válido");
- const inviteNotApprovedLabel=L("Request community access first","Primero solicita acceso a la comunidad","Solicite acesso à comunidade primeiro");
  const pinLabel=L("Pin message","Fijar mensaje","Fixar mensagem");
  const starLabel=L("Star message","Destacar mensaje","Destacar mensagem");
  const unstarLabel=L("Unstar message","Quitar destacado","Remover destaque");
@@ -132,14 +118,13 @@ export default function CommunityV2(){
  const[panel,setPanel]=useState(false);
 
  const[membersModal,setMembersModal]=useState<null|"add"|"admins"|"members">(null);
- const { activeRoomId, connectedRoomId, openCall, setMinimizedCallHost, channelClosed: voiceChannelClosed } = usePrayerCall();
+ const { activeRoomId, connectedRoomId, openCall, closeGroupCall, setMinimizedCallHost, channelClosed: voiceChannelClosed } = usePrayerCall();
  const [generalCallPrompt, setGeneralCallPrompt] = useState(false);
  const [generalInviteMode, setGeneralInviteMode] = useState<"none" | "groups" | "global">("none");
  const [generalInviteGroups, setGeneralInviteGroups] = useState<string[]>([]);
  const [groupCallPrompt, setGroupCallPrompt] = useState(false);
  const [prayerInvitees, setPrayerInvitees] = useState<string[]>([]);
  const [communityMenu, setCommunityMenu] = useState(false);
- const [discoverOpen, setDiscoverOpen] = useState(false);
  const groupScroll = useRef<HTMLElement>(null);
  const [livePrayerIds, setLivePrayerIds] = useState<string[]>([]);
  const [livePrayerProfiles, setLivePrayerProfiles] = useState<{ id: string; avatar_url: string | null; username: string | null }[]>([]);
@@ -154,10 +139,6 @@ export default function CommunityV2(){
  const groupRefreshRef=useRef<{uid:string; id:string; refresh:()=>void; refreshAndWait:()=>Promise<void>}|null>(null);
  const selectedGroupIdRef=useRef<string|null>(null);
  selectedGroupIdRef.current=selected?.id??null;
- const[chatAppearanceOpen,setChatAppearanceOpen]=useState(false);
- const[chatPrefs,setChatPrefs]=useState<ChatPrefs>({wallpaper:"default",bubble:"#5C061F"});
- const [incomingGroupInvite,setIncomingGroupInvite]=useState<string|null>(null);
- const [acceptingGroupInvite,setAcceptingGroupInvite]=useState(false);
  const [freshMembership, setFreshMembership]=useState<{uid:string;ids:string[]}|null>(null);
  const [pendingDeepLink, setPendingDeepLink] = useState<{groupId:string;messageId?:string;call?:boolean;owner?:string}|null>(null);
 
@@ -181,7 +162,7 @@ export default function CommunityV2(){
 
  const groupFetchSeq=useRef(0);
  const[listLoading,setListLoading]=useState(true),[listError,setListError]=useState(false);
- const[discoverList,setDiscoverList]=useState<DiscoverGroup[]>([]),[discoverLoading,setDiscoverLoading]=useState(false),[noAccessGroup,setNoAccessGroup]=useState<DiscoverGroup|null>(null),[confirmDelGroup,setConfirmDelGroup]=useState(false),[confirmLeave,setConfirmLeave]=useState(false),[showArchived,setShowArchived]=useState(false);
+ const[confirmDelGroup,setConfirmDelGroup]=useState(false),[confirmLeave,setConfirmLeave]=useState(false),[showArchived,setShowArchived]=useState(false);
  const file=useRef<HTMLInputElement>(null),photo=useRef<HTMLInputElement>(null),end=useRef<HTMLDivElement>(null);
  const press=useRef<number|null>(null);
  const swipe=useRef<{id:string;x:number;y:number;pointerId:number;locked:boolean;offset:number}|null>(null);
@@ -208,18 +189,6 @@ export default function CommunityV2(){
  const[members,setMembers]=useState<GroupMember[]>([]);
  const[typing,setTyping]=useState<Record<string,{name:string;at:number}>>({});
  const[muteSheet,setMuteSheet]=useState(false);
- const[issuedInvite,setIssuedInvite]=useState<{uid:string,groupId:string,url:string}|null>(null),[inviteBusy,setInviteBusy]=useState(false);
- const inviteOperation=useRef<object|null>(null);
- const [inviteQr,setInviteQr]=useState<{url:string,image:string}|null>(null);
- const [revokeInviteFor,setRevokeInviteFor]=useState<string|null>(null);
- const inviteLink=issuedInvite?.uid===me?.id&&issuedInvite?.groupId===selected?.id?issuedInvite?.url??null:null;
- const openInviteQr=async(url:string)=>{
-  try{
-   const {default:qr}=await import("qrcode");
-   const image=await qr.toDataURL(url,{width:260,margin:4,errorCorrectionLevel:"M"});
-   setInviteQr({url,image});
-  }catch{toast(actionFailedLabel)}
- };
  const[mentionQuery,setMentionQuery]=useState<string|null>(null);
  const[highlightMsg,setHighlightMsg]=useState<string|null>(null);
  const[blocks,setBlocks]=useState<string[]>([]),[reportFor,setReportFor]=useState<Msg|null>(null),[reportReason,setReportReason]=useState("harassment"),[reportNote,setReportNote]=useState(""),[blockFor,setBlockFor]=useState<Msg|null>(null),[busyMod,setBusyMod]=useState(false);
@@ -265,6 +234,7 @@ export default function CommunityV2(){
   if(me1){setFreshMembership(null);setListError(true);setListLoading(false);return}
   const ids=(m||[]).map((x:any)=>x.group_id);
   setFreshMembership({uid,ids});
+  setGroups(saved=>saved.filter(group=>ids.includes(group.id)));
   setSelected(open=>open&&!ids.includes(open.id)?null:open);
   if(!ids.length){setGroups([]);setListLoading(false);return}
   const{data:g,error:ge}=await db.from("community_groups").select("id,name,description,avatar_url,updated_at,created_by").in("id",ids).order("updated_at",{ascending:false});
@@ -272,7 +242,7 @@ export default function CommunityV2(){
   if(ge){setListError(true);setListLoading(false);return}
   const mm=new Map((m||[]).map((x:any)=>[x.group_id,x]));
   // Show the chat list immediately. Unread counts, member counts and signed avatars hydrate below.
-  const quickRows=(g||[]).map((x:any)=>{
+  const quickRows=(g||[]).filter((row:any)=>mm.has(row.id)).map((x:any)=>{
    const z:any=mm.get(x.id)||{};
    return{id:x.id,name:x.name,subtitle:x.description||"",description:x.description||"",stamp:x.updated_at,unread:0,lastTime:new Date(x.updated_at).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}),avatar:undefined,createdBy:x.created_by,role:z.role,muted:z.muted,mutedUntil:z.muted_until||null,archived:z.archived,memberCount:0};
   });
@@ -337,17 +307,6 @@ export default function CommunityV2(){
   if(current()){setGroups(rows);setListLoading(false)}
  }),[]);
 
-
- const readDiscover=useMemo(()=>serializeRefreshByScope(async(uid:string)=>{
-  if(inboxUid.current!==uid)return;
-  setDiscoverLoading(true);
-  const{data,error}=await db.from("community_groups").select("id,name,description,avatar_url").order("updated_at",{ascending:false});
-  if(inboxUid.current!==uid)return;
-  if(error){setDiscoverLoading(false);return}
-  const rows=await Promise.all((data||[]).map(async(x:any)=>({id:x.id,name:x.name,description:x.description,avatar:x.avatar_url?await signed(x.avatar_url):undefined,memberCount:0})));
-  if(inboxUid.current===uid){setDiscoverList(rows);setDiscoverLoading(false);}
- }),[]);
- const loadDiscover=useCallback(()=>{const uid=inboxUid.current;return uid?readDiscover(uid,true):Promise.resolve()},[readDiscover]);
 
  const loadSenders=useCallback(async(ids:string[])=>{
   if(!ids.length)return;
@@ -460,12 +419,9 @@ export default function CommunityV2(){
     return;
    }
    setSessionCheckFailed(false);
-   if(!user){inboxCache=null;setAccess("none");return}
+   if(!user){setAccess("none");return}
    inboxUid.current=user.id;
-   const cached=inboxCache;
-   if(cached?.uid===user.id&&Date.now()-cached.stamp<inboxTtl){
-    setGroups(cached.groups);setListLoading(false);
-   }else{inboxCache=null;setGroups([]);setListLoading(true)}
+   setFreshMembership(null);setGroups([]);setListLoading(true);
    setMe({id:user.id,name:user.email?.split("@")[0]||""});
    // Any authenticated member can view their own RLS-protected conversations.
    // Administrative actions stay denied until fresh authorization arrives.
@@ -484,13 +440,12 @@ export default function CommunityV2(){
   const {data:{subscription}}=supabase.auth.onAuthStateChange((event,session)=>{
    const uid=session?.user.id;
    if(event!=="SIGNED_OUT"&&!(uid&&uid!==inboxUid.current&&(inboxUid.current||event==="SIGNED_IN")))return;
-   authEpoch+=1;inboxUid.current=null;inboxCache=null;groupMemory.current.clear();
+   authEpoch+=1;inboxUid.current=null;groupMemory.current.clear();
    setGroupDrafts({});
    groupFetchSeq.current+=1;messageLoadSeq.current+=1;
    setMe(null);setGroups([]);setSelected(null);setMsgs([]);
    setFreshMembership(null);setPendingDeepLink(null);
    setBlocks([]);setStaffRole(null);setCanCreate(false);
-   inviteOperation.current=null;setInviteBusy(false);setIssuedInvite(null);setInviteQr(null);setRevokeInviteFor(null);
    setAccess(uid?"loading":"none");
    clearTimeout(authRestart);
    if(uid)authRestart=setTimeout(()=>{if(alive)void bootstrap();},0);
@@ -498,13 +453,6 @@ export default function CommunityV2(){
   void bootstrap();
   return()=>{alive=false;clearTimeout(authRestart);inboxUid.current=null;groupFetchSeq.current+=1;subscription.unsubscribe()};
  },[loadAccess,loadGroups,sessionCheckAttempt]);
-
- useEffect(()=>{
-  const uid=me?.id;
-  if(!uid||uid!==inboxUid.current||listLoading||listError||access!=="approved")return;
-  inboxCache={uid,stamp:Date.now(),groups:groups.map(group=>({...group,role:undefined,createdBy:undefined,avatar:undefined,subtitle:group.description||"",preview:undefined}))};
- },[access,groups,listError,listLoading,me?.id]);
-
 
  useEffect(()=>{visibleMessageIds.current=msgs.map(m=>m.id)},[msgs]);
 
@@ -608,26 +556,9 @@ export default function CommunityV2(){
  const matchesChat=(name:string,preview:string)=>normalizeCommunitySearch(name+" "+preview).includes(normalizeCommunitySearch(q));
  const visible=groups.filter(g=>showArchived===!!g.archived&&(showArchived||filter!=="unread"||g.unread>0)&&matchesChat(g.name,groupSubtitle(g))).sort((a,b)=>(b.stamp??"").localeCompare(a.stamp??""));
 
- useEffect(()=>{
-  if(!selected||!me){setChatPrefs({wallpaper:"default",bubble:"#5C061F"});return}
-  setChatPrefs(readChatPrefs(me.id,selected.id));
- },[selected?.id,me?.id]);
- const chatBackgroundStyle=chatPrefs.wallpaper.startsWith("data:image")
-  ?{background:`url("${chatPrefs.wallpaper}") center / cover fixed`}
-  :chatPrefs.wallpaper === "default" ? undefined : {background:wallpaperCss(chatPrefs.wallpaper)};
-
  const requestAccess=async()=>{
   if(!me)return;
   await loadAccess(me.id);
- };
-
- const joinPublicGroup=async(group:DiscoverGroup)=>{
-  if(!me)return;
-  const{error}=await db.from("community_group_members").insert({group_id:group.id,user_id:me.id,role:"member"});
-  if(error&&error.code!=="23505"){toast(error.message||actionFailedLabel);return;}
-  await loadGroups(me.id);
-  await loadDiscover();
-  toast(L("You joined the group","Te uniste al grupo","Você entrou no grupo"));
  };
 
  const communityUserId: string | undefined = me?.id;
@@ -947,71 +878,42 @@ export default function CommunityV2(){
   setConfirmDelGroup(false);setEdit(false);setSelected(null);setInfo(false);
   await loadGroups(me.id);toast(L("Group deleted","Grupo eliminado","Grupo excluído"));
  };
- const leave=async()=>{if(!selected||!me)return;if(selected.role==="owner"||selected.createdBy===me.id){setConfirmLeave(false);toast(ownerLeaveBlockedLabel);return}const{error}=await db.from("community_group_members").delete().eq("group_id",selected.id).eq("user_id",me.id);if(error){toast(error.message||actionFailedLabel);return}setConfirmLeave(false);setSelected(null);setInfo(false);await loadGroups(me.id);toast(lang==="es"?"Saliste del grupo":lang==="pt"?"Você saiu do grupo":"You left the group")};
-
- // ---- invite links ----
- const buildInviteUrl=(token:string)=>`${import.meta.env.VITE_PF_ISOLATED_STAGE === "1" ? import.meta.env.VITE_SUPABASE_URL : "https://prayerandfire.app"}/community?invite=${encodeURIComponent(token)}`;
- const shareInviteLink=async(url:string)=>{
-  try{
-   if(Capacitor.isNativePlatform()){await Share.share({title:selected?.name,text:inviteLinkLabel,url});return}
-   if(navigator.share){await navigator.share({title:selected?.name,text:inviteLinkLabel,url});return}
-   await navigator.clipboard.writeText(url);toast(inviteLinkCopiedLabel);
-  }catch(error){
-   if(error instanceof Error && (error.name==="AbortError"||/cancel/i.test(error.message)))return;
-   try{await navigator.clipboard.writeText(url);toast(inviteLinkCopiedLabel)}catch{toast(actionFailedLabel)}
-  }
- };
- const runInviteMutation=async(kind:"create"|"revoke")=>{
-  if(!selected||!me||!canManageGroup(selected)||inboxUid.current!==me.id||inviteOperation.current)return;
-  const groupId=selected.id,uid=me.id;
-  if(kind==="create"?!!inviteLink:revokeInviteFor!==groupId)return;
-  const request={};
-  inviteOperation.current=request;
-  const ownsResponse=()=>inviteOperation.current===request&&inboxUid.current===uid;
-  setInviteBusy(true);
-  try{
-   const{data,error}=await db.rpc(kind==="create"?"create_group_invite_link":"revoke_group_invite_links",{_group_id:groupId});
-   if(!ownsResponse())return;
-   if(error){toast(/NO_PERMISSION/.test(error.message||"")?t.noPermission:(error.message||actionFailedLabel));return}
-   if(kind==="create"){
-    if(typeof data!=="string"||!/^[0-9a-f]{40}$/i.test(data)){toast(actionFailedLabel);return}
-    setIssuedInvite({uid,groupId,url:buildInviteUrl(data)});toast(inviteLinkReadyLabel);
-   }else{
-    setIssuedInvite(current=>current?.groupId===groupId?null:current);
-    setInviteQr(null);
-    setRevokeInviteFor(current=>current===groupId?null:current);
-    toast(savedLabel);
-   }
-  }catch(e){if(ownsResponse())toast(e instanceof Error?e.message:actionFailedLabel)}
-  finally{if(inviteOperation.current===request){inviteOperation.current=null;setInviteBusy(false)}}
- };
- const dismissGroupInvite=()=>{
-  setIncomingGroupInvite(null);
-  const url=new URL(window.location.href);
-  url.searchParams.delete("invite");
-  window.history.replaceState(window.history.state,"",url.pathname+url.search+url.hash);
+ const leavePending=useRef(false);
+ const [leaving,setLeaving]=useState(false);
+ const leave=async()=>{
+  if(!selected||!me||leavePending.current)return;
+  const {id}=selected, uid=me.id;
+  leavePending.current=true;setLeaving(true);
+  try {
+   const{error,count}=await db.from("community_group_members").delete({count:"exact"}).eq("group_id",id).eq("user_id",uid);
+   if(inboxUid.current!==uid)return;
+   if(error||count!==1){toast(actionFailedLabel);void loadGroups(uid);return;}
+   // Discard any response started before the confirmed membership deletion.
+   groupFetchSeq.current+=1;
+   groupMemory.current.clear();
+   closeGroupCall(id);
+   setFreshMembership(previous=>previous?.uid===uid?{uid,ids:previous.ids.filter(item=>item!==id)}:previous);
+   setGroups(groups=>groups.filter(group=>group.id!==id));
+   setConfirmLeave(false);setSelected(null);setInfo(false);setMsgs([]);setMembers([]);
+   setMembersModal(null);setMediaOpen(false);setMessageInfo(null);setPendingDeepLink(null);
+   setGroupDrafts(drafts=>{const next={...drafts};delete next[id];return next;});
+   void loadGroups(uid);
+   toast(L("You left the group","Saliste del grupo","Você saiu do grupo"));
+  } catch { if(inboxUid.current===uid)toast(actionFailedLabel); }
+  finally{leavePending.current=false;setLeaving(false);}
  };
  useEffect(()=>{
-  if(access!=="approved"||!me)return;
-  const token=new URLSearchParams(window.location.search).get("invite");
-  if(token&&/^[0-9a-f]{40}$/i.test(token))setIncomingGroupInvite(token);
- },[access,me?.id]);
- const acceptGroupInvite=async()=>{
-  if(!incomingGroupInvite||!me||acceptingGroupInvite)return;
-  const uid=me.id;
-  setAcceptingGroupInvite(true);
-  try{
-   const{data,error}=await db.rpc("join_group_by_invite_token",{_token:incomingGroupInvite});
-   if(inboxUid.current!==uid)return;
-   if(error){toast(actionFailedLabel);return;}
-   dismissGroupInvite();
-   if(data?.status==="joined"){void loadGroups(uid);toast(inviteJoinedLabel)}
-   else if(data?.status==="already_member")toast(inviteAlreadyLabel);
-   else if(data?.status==="not_approved")toast(inviteNotApprovedLabel);
-   else toast(inviteInvalidLabel);
-  }catch{if(inboxUid.current===uid)toast(actionFailedLabel);}
-  finally{setAcceptingGroupInvite(false);}
- };
+  if(me?.id&&freshMembership?.uid===me.id&&activeRoomId&&activeRoomId!==GENERAL_PRAYER_ROOM_ID
+    && !freshMembership?.ids.includes(activeRoomId))closeGroupCall(activeRoomId);
+ },[activeRoomId,closeGroupCall,freshMembership,me?.id]);
+
+ // Legacy bearer links cannot reveal groups or grant membership in the app.
+ useEffect(()=>{
+  const url=new URL(window.location.href);
+  if(!url.searchParams.has("invite"))return;
+  url.searchParams.delete("invite");
+  window.history.replaceState(window.history.state,"",url.pathname+url.search+url.hash);
+ },[]);
 
  // ---- push notifications: only resume users who already opted in ----
  useEffect(()=>{if(access!=="approved"||!me)return;
@@ -1045,10 +947,8 @@ export default function CommunityV2(){
    openCall({groupId:GENERAL_PRAYER_ROOM_ID,name:GENERAL_PRAYER_ROOM_NAME,userId:me.id,userName:me.name||t.member,userAvatar:me.avatar,language:lang,notifyOnStart:false});
    return;
   }
-  if(d.owner){
-   if(freshMembership?.uid!==d.owner)return;
-   if(!freshMembership.ids.includes(d.groupId)){setPendingDeepLink(null);return;}
-  }
+  if(freshMembership?.uid!==me.id)return;
+  if(!freshMembership.ids.includes(d.groupId)){setPendingDeepLink(null);return;}
   const target=groups.find(x=>x.id===d.groupId);
   if(!target)return;
   setPendingDeepLink(null);
@@ -1242,7 +1142,7 @@ export default function CommunityV2(){
   navigate(location.pathname+location.search+location.hash,{replace:true,state});
  },[access,me?.id,location,navigate]);
 
- const listPull=usePullToRefresh(async()=>{if(me?.id)await Promise.all([loadGroups(me.id,true),loadDiscover()]);},access==="approved"&&!selected);
+ const listPull=usePullToRefresh(async()=>{if(me?.id)await loadGroups(me.id,true);},access==="approved"&&!selected);
  const groupPull=usePullToRefresh(async()=>{const s=groupRefreshRef.current;if(s&&s.id===selected?.id&&s.uid===me?.id)await s.refreshAndWait();},access==="approved"&&!!selected&&!info);
  if(sessionCheckFailed&&access==="loading")return <div className="fixed inset-0 grid place-items-center bg-background px-6 text-center">
   <div role="alert" className="space-y-4">
@@ -1259,10 +1159,7 @@ export default function CommunityV2(){
 
  const chatSearchTerm=chatSearch?normalizeCommunitySearch(csq):"";
  const chatMessages=msgs.filter(m=>!blocks.includes(m.sender_id)&&(!chatSearchTerm||(!m.deleted_at&&normalizeCommunitySearch(m.body||"").includes(chatSearchTerm))));
- if(selected&&info)return <div className="fixed inset-0 bg-background text-foreground overflow-y-auto pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]" style={{paddingTop:"env(safe-area-inset-top)",paddingBottom:"env(safe-area-inset-bottom)"}}><header className="sticky top-0 z-20 h-16 bg-background border-b border-border px-3 flex items-center gap-3"><button onClick={()=>setInfo(false)} className="w-10 h-10 grid place-items-center"><ArrowLeft/></button><b className="flex-1">{t.info}</b>{canManageGroup(selected)&&<button onClick={()=>{setName(selected.name);setDesc(selected.description||"");setEdit(true)}} className="w-10 h-10 grid place-items-center"><Settings/></button>}</header><div className="p-6 text-center border-b border-border"><button onClick={()=>canManageGroup(selected)&&photo.current?.click()} className="relative w-28 h-28 rounded-full overflow-hidden bg-secondary">{selected.avatar?<img src={selected.avatar} alt="" className="w-full h-full object-cover"/>:<span className="w-full h-full grid place-items-center bg-[#5C061F]"><img src={brandLogo} alt="" className="h-full w-full rounded-full object-cover" /></span>}{canManageGroup(selected)&&<span className="absolute bottom-0 inset-x-0 bg-black/70 py-2 flex justify-center"><Camera className="w-5 h-5"/></span>}</button><input ref={photo} type="file" accept="image/*" className="hidden" onChange={e=>{changePhoto(e.target.files?.[0]);e.target.value=""}}/><h2 className="text-2xl font-black mt-4">{selected.name}</h2><button type="button" onClick={()=>setMembersModal("members")} className="mt-2 inline-flex min-h-11 items-center justify-center gap-2 rounded-full border border-border bg-secondary px-4 text-sm text-foreground active:bg-accent" aria-label={L("View group members","Ver miembros del grupo","Ver membros do grupo")}><Users className="h-4 w-4 text-[#E5BB70]"/>{memberCountLabel(selected.memberCount||0)}<ChevronRight className="h-4 w-4 text-muted-foreground"/></button>{selected.description&&<p className="mt-3 text-muted-foreground">{selected.description}</p>}</div><div className="m-4 rounded-2xl overflow-hidden border border-border bg-card"><button onClick={()=>setMuteSheet(true)} className="w-full h-14 px-4 flex items-center gap-3 border-b border-border">{muteActive(selected)?<BellOff/>:<Bell/>}<span className="flex-1 text-left">{muteActive(selected)?(selected.mutedUntil?`${mutedUntilLabel} ${new Date(selected.mutedUntil).toLocaleString()}`:t.unmute):muteForLabel}</span><ChevronRight/></button><button onClick={()=>memberUpdate({archived:!selected.archived})} className="w-full h-14 px-4 flex items-center gap-3"><FileText/><span className="flex-1 text-left">{selected.archived?unarchiveLabel:L("Archive","Archivar","Arquivar")}</span><ChevronRight/></button></div><div className="m-4 rounded-2xl overflow-hidden border border-border bg-card"><button onClick={()=>setMediaOpen(true)} className="w-full h-14 px-4 flex items-center gap-3 border-b border-border"><FileText/><span className="flex-1 text-left">{mediaSectionLabel}</span><ChevronRight/></button><button onClick={()=>{setInfo(false);setChatSearch(true);setCsq("")}} className="w-full h-14 px-4 flex items-center gap-3"><Search/><span className="flex-1 text-left">{searchMessagesLabel}</span><ChevronRight/></button></div>{mediaOpen&&<div className="fixed inset-0 z-[70] bg-black/85 flex items-end" onClick={()=>setMediaOpen(false)}><div onClick={e=>e.stopPropagation()} className="w-full max-h-[80vh] overflow-y-auto rounded-t-3xl bg-card border-t border-border p-4 pb-[max(20px,env(safe-area-inset-bottom))]"><div className="flex justify-between items-center mb-3"><b>{mediaSectionLabel}</b><button onClick={()=>setMediaOpen(false)} aria-label={t.cancel}><X/></button></div>{(()=>{const live=msgs.filter(m=>!m.deleted_at);const media=live.filter(m=>m.url&&(m.media_type==="image"||m.media_type==="video"));const docs=live.filter(m=>m.url&&(m.media_type==="document"||m.media_type==="audio"));const links=live.flatMap(m=>(m.body||"").match(/https?:\/\/\S+/g)||[]);if(!media.length&&!docs.length&&!links.length)return <p className="py-10 text-center text-sm text-zinc-500">{t.noResults}</p>;return <div className="space-y-4">{media.length>0&&<div className="grid grid-cols-3 gap-1.5">{media.map(m=>m.media_type==="image"?<img key={m.id} src={m.url} alt="" className="w-full aspect-square object-cover rounded-lg"/>:<video key={m.id} src={m.url} className="w-full aspect-square object-cover rounded-lg" muted playsInline/>)}</div>}{docs.map(m=><a key={m.id} href={m.url} target="_blank" rel="noreferrer" className="flex items-center gap-3 py-2.5 border-t border-border text-sm"><FileText className="w-4 h-4 text-[#E5BB70] shrink-0"/><span className="truncate">{m.media_type==="audio"?t.voiceMessage:t.document}</span></a>)}{links.map((u,i)=><a key={u+i} href={u} target="_blank" rel="noreferrer" className="flex items-center gap-3 py-2.5 border-t border-border text-sm text-[#E7BC7B]"><Link2 className="w-4 h-4 shrink-0"/><span className="truncate">{u}</span></a>)}</div>})()}</div></div>}<div className="m-4 rounded-2xl overflow-hidden border border-border bg-card"><button onClick={()=>setMembersModal("members")} className="w-full h-14 px-4 flex items-center gap-3 border-b border-border"><Users/><span className="flex-1 text-left">{t.currentMembers}</span><ChevronRight/></button></div>{canManageGroup(selected)&&<div className="m-4 rounded-2xl overflow-hidden border border-border bg-card"><button onClick={()=>setMembersModal("add")} className="w-full h-14 px-4 flex items-center gap-3 border-b border-border"><UserPlus/><span className="flex-1 text-left">{t.addMembers}</span><ChevronRight/></button><button onClick={()=>setMembersModal("admins")} className="w-full h-14 px-4 flex items-center gap-3"><ShieldCheck/><span className="flex-1 text-left">{t.admins}</span><ChevronRight/></button></div>}{canManageGroup(selected)&&<div className="m-4 rounded-2xl overflow-hidden border border-border bg-card"><button onClick={()=>void runInviteMutation("create")} disabled={inviteBusy||!!inviteLink} className="w-full h-14 px-4 flex items-center gap-3 disabled:opacity-60"><Link2/><span className="flex-1 text-left">{inviteLinkLabel}</span><ChevronRight/></button>{inviteLink&&<div className="px-4 pb-4 border-t border-border pt-3"><p className="text-xs text-muted-foreground break-all">{inviteLink}</p><div className="mt-3 flex gap-2"><button onClick={()=>shareInviteLink(inviteLink)} className="flex-1 h-11 rounded-xl bg-[#5C061F] text-[#FFE6B2] font-black flex items-center justify-center gap-2"><Copy className="w-4 h-4"/>{L("Copy / share","Copiar / compartir","Copiar / compartilhar")}</button><button type="button" onClick={()=>void openInviteQr(inviteLink)} className="h-11 rounded-xl border border-border bg-secondary px-3 font-semibold text-foreground">QR</button></div></div>}
- <button type="button" onClick={()=>setRevokeInviteFor(selected.id)} disabled={inviteBusy} className="w-full min-h-11 border-t border-border px-4 py-2 text-left text-sm font-semibold text-destructive disabled:opacity-60">
-  {L("Revoke existing invite links","Revocar enlaces de invitación","Revogar links de convite")}
- </button></div>}{canManageGroup(selected)&&revokeInviteFor===selected.id&&<AlertDialog open onOpenChange={value=>{if(!value)setRevokeInviteFor(null)}}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{L("Revoke invitation link?","¿Revocar el enlace de invitación?","Revogar o link de convite?")}</AlertDialogTitle><AlertDialogDescription>{L("Existing links and their QR codes will stop working.","Los enlaces existentes y sus códigos QR dejarán de funcionar.","O link atual e o código QR deixarão de funcionar.")}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>{t.cancel}</AlertDialogCancel><button type="button" onClick={()=>void runInviteMutation("revoke")} disabled={inviteBusy} className="min-h-10 rounded-lg bg-destructive px-4 text-destructive-foreground">{L("Revoke","Revocar","Revogar")}</button></AlertDialogFooter></AlertDialogContent></AlertDialog>}{inviteLink&&inviteQr?.url===inviteLink&&<Dialog open onOpenChange={value=>{if(!value)setInviteQr(null)}}><DialogContent className="max-w-xs"><DialogTitle>{L("Invitation QR code","Código QR de invitación","Código QR do convite")}</DialogTitle><DialogDescription>{L("Scan with your phone camera to open the secure invitation.","Escanea con la cámara de tu teléfono para abrir la invitación segura.","Escaneie com a câmera do telefone para abrir o convite seguro.")}</DialogDescription><img src={inviteQr.image} width={260} height={260} className="mx-auto rounded-lg" alt={L("QR code for this group","Código QR de este grupo","Código QR deste grupo")}/></DialogContent></Dialog>}{muteSheet&&<div className="fixed inset-0 z-[62] bg-black/80 flex items-end" onClick={()=>setMuteSheet(false)}><div onClick={e=>e.stopPropagation()} className="w-full rounded-t-3xl bg-card border-t border-border p-5 pb-[max(20px,env(safe-area-inset-bottom))]"><div className="flex justify-between items-center mb-3"><b>{muteForLabel}</b><button onClick={()=>setMuteSheet(false)} aria-label={t.cancel}><X/></button></div><button onClick={()=>muteFor(8)} className="w-full py-3 px-2 text-left border-t border-border">{mute8hLabel}</button><button onClick={()=>muteFor(168)} className="w-full py-3 px-2 text-left border-t border-border">{mute1wLabel}</button><button onClick={()=>muteFor(null)} className="w-full py-3 px-2 text-left border-t border-border">{muteAlwaysLabel}</button><button onClick={()=>muteFor(0)} className="w-full py-3 px-2 text-left border-t border-border text-[#E7BC7B]">{t.unmute}</button></div></div>}<div className="m-4 rounded-2xl overflow-hidden border border-border bg-card"><button onClick={()=>setChatAppearanceOpen(true)} className="w-full h-14 px-4 flex items-center gap-3"><Settings className="text-[#E5BB70]"/><span className="flex-1 text-left">{L("Chat appearance","Apariencia del chat","Aparência do chat")}</span><ChevronRight/></button></div>{chatAppearanceOpen&&me&&<ChatAppearanceModal uid={me.id} groupId={selected.id} language={lang} onClose={()=>setChatAppearanceOpen(false)} onChange={setChatPrefs}/>} <div className="m-4 rounded-2xl overflow-hidden border border-border bg-card"><button onClick={()=>setSafety(true)} className="w-full h-14 px-4 flex items-center gap-3"><ShieldCheck className="text-[#E5BB70]"/><span className="flex-1 text-left">{L("Community rules & safety","Reglas y seguridad de la Comunidad","Regras e segurança da Comunidade")}</span><ChevronRight/></button></div>{safety&&<SafetyRulesModal lang={lang} onClose={()=>setSafety(false)}/>}<div className="m-4 rounded-2xl border border-border bg-card"><button onClick={()=>setConfirmLeave(true)} className="w-full h-14 px-4 flex items-center gap-3 text-red-400"><LogOut/><span>{t.exit}</span></button>{canDeleteGroup(selected)&&<button onClick={()=>setConfirmDelGroup(true)} className="w-full h-14 px-4 flex items-center gap-3 text-red-400 border-t border-border"><Trash2/><span>{t.deleteGroup}</span></button>}</div>{confirmLeave&&<div className="fixed inset-0 z-[61] bg-black/80 grid place-items-center px-8" onClick={()=>setConfirmLeave(false)}><div onClick={e=>e.stopPropagation()} className="w-full max-w-sm rounded-3xl bg-card border border-border p-6"><b className="text-lg">{t.exit}</b><p className="mt-2 text-sm text-muted-foreground">{leaveConfirmBody}</p><div className="mt-6 flex gap-3"><button onClick={()=>setConfirmLeave(false)} className="flex-1 h-12 rounded-2xl bg-secondary">{t.cancel}</button><button onClick={leave} className="flex-1 h-12 rounded-2xl bg-red-500 text-black font-black">{t.exit}</button></div></div></div>}{confirmDelGroup&&<div className="fixed inset-0 z-[60] bg-black/80 grid place-items-center px-8" onClick={()=>setConfirmDelGroup(false)}><div onClick={e=>e.stopPropagation()} className="w-full max-w-sm rounded-3xl bg-card border border-border p-6"><b className="text-lg">{t.deleteGroup}</b><p className="mt-2 text-sm text-muted-foreground">{t.deleteGroupBody}</p><div className="mt-6 flex gap-3"><button onClick={()=>setConfirmDelGroup(false)} className="flex-1 h-12 rounded-2xl bg-secondary">{t.cancel}</button><button onClick={deleteGroupNow} className="flex-1 h-12 rounded-2xl bg-red-500 text-black font-black">{t.delete}</button></div></div></div>}{edit&&<div className="fixed inset-0 z-50 bg-black/70 flex items-end"><div className="w-full rounded-t-3xl bg-card p-5 pb-[max(20px,env(safe-area-inset-bottom))]"><div className="flex justify-between"><b>{t.edit}</b><button onClick={()=>setEdit(false)}><X/></button></div><button onClick={()=>photo.current?.click()} className="mt-5 w-full h-12 rounded-xl bg-secondary border border-border flex items-center justify-center gap-2 text-sm font-bold"><Camera className="w-4 h-4"/>{lang==="es"?"Cambiar foto del grupo":lang==="pt"?"Alterar foto do grupo":"Change group photo"}</button><input value={name} onChange={e=>setName(e.target.value)} className="mt-5 w-full h-12 bg-secondary rounded-xl px-3"/><textarea value={desc} onChange={e=>setDesc(e.target.value)} placeholder={t.desc} className="mt-3 w-full bg-secondary rounded-xl p-3" rows={4}/><button onClick={saveGroup} className="mt-4 w-full h-12 rounded-xl bg-[#5C061F] text-[#FFE6B2] font-black">{t.save}</button>{canDeleteGroup(selected)&&<button onClick={()=>{setEdit(false);setConfirmDelGroup(true)}} className="mt-3 w-full h-12 rounded-xl border border-red-500/40 bg-red-500/10 text-red-400 font-bold flex items-center justify-center gap-2"><Trash2 className="w-5 h-5"/>{t.deleteGroup}</button>}</div></div>}</div>;
+ if(selected&&info)return <div className="fixed inset-0 bg-background text-foreground overflow-y-auto pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]" style={{paddingTop:"env(safe-area-inset-top)",paddingBottom:"env(safe-area-inset-bottom)"}}><header className="sticky top-0 z-20 h-16 bg-background border-b border-border px-3 flex items-center gap-3"><button onClick={()=>setInfo(false)} className="w-10 h-10 grid place-items-center"><ArrowLeft/></button><b className="flex-1">{t.info}</b>{canManageGroup(selected)&&<button onClick={()=>{setName(selected.name);setDesc(selected.description||"");setEdit(true)}} className="w-10 h-10 grid place-items-center"><Settings/></button>}</header><div className="p-6 text-center border-b border-border"><button onClick={()=>canManageGroup(selected)&&photo.current?.click()} className="relative w-28 h-28 rounded-full overflow-hidden bg-secondary">{selected.avatar?<img src={selected.avatar} alt="" className="w-full h-full object-cover"/>:<span className="w-full h-full grid place-items-center bg-[#5C061F]"><img src={brandLogo} alt="" className="h-full w-full rounded-full object-cover" /></span>}{canManageGroup(selected)&&<span className="absolute bottom-0 inset-x-0 bg-black/70 py-2 flex justify-center"><Camera className="w-5 h-5"/></span>}</button><input ref={photo} type="file" accept="image/*" className="hidden" onChange={e=>{changePhoto(e.target.files?.[0]);e.target.value=""}}/><h2 className="text-2xl font-black mt-4">{selected.name}</h2><button type="button" onClick={()=>setMembersModal("members")} className="mt-2 inline-flex min-h-11 items-center justify-center gap-2 rounded-full border border-border bg-secondary px-4 text-sm text-foreground active:bg-accent" aria-label={L("View group members","Ver miembros del grupo","Ver membros do grupo")}><Users className="h-4 w-4 text-[#E5BB70]"/>{memberCountLabel(selected.memberCount||0)}<ChevronRight className="h-4 w-4 text-muted-foreground"/></button>{selected.description&&<p className="mt-3 text-muted-foreground">{selected.description}</p>}</div><div className="m-4 rounded-2xl overflow-hidden border border-border bg-card"><button onClick={()=>setMuteSheet(true)} className="w-full h-14 px-4 flex items-center gap-3 border-b border-border">{muteActive(selected)?<BellOff/>:<Bell/>}<span className="flex-1 text-left">{muteActive(selected)?(selected.mutedUntil?`${mutedUntilLabel} ${new Date(selected.mutedUntil).toLocaleString()}`:t.unmute):muteForLabel}</span><ChevronRight/></button><button onClick={()=>memberUpdate({archived:!selected.archived})} className="w-full h-14 px-4 flex items-center gap-3"><FileText/><span className="flex-1 text-left">{selected.archived?unarchiveLabel:L("Archive","Archivar","Arquivar")}</span><ChevronRight/></button></div><div className="m-4 rounded-2xl overflow-hidden border border-border bg-card"><button onClick={()=>setMediaOpen(true)} className="w-full h-14 px-4 flex items-center gap-3 border-b border-border"><FileText/><span className="flex-1 text-left">{mediaSectionLabel}</span><ChevronRight/></button><button onClick={()=>{setInfo(false);setChatSearch(true);setCsq("")}} className="w-full h-14 px-4 flex items-center gap-3"><Search/><span className="flex-1 text-left">{searchMessagesLabel}</span><ChevronRight/></button></div>{mediaOpen&&<div className="fixed inset-0 z-[70] bg-black/85 flex items-end" onClick={()=>setMediaOpen(false)}><div onClick={e=>e.stopPropagation()} className="w-full max-h-[80vh] overflow-y-auto rounded-t-3xl bg-card border-t border-border p-4 pb-[max(20px,env(safe-area-inset-bottom))]"><div className="flex justify-between items-center mb-3"><b>{mediaSectionLabel}</b><button onClick={()=>setMediaOpen(false)} aria-label={t.cancel}><X/></button></div>{(()=>{const live=msgs.filter(m=>!m.deleted_at);const media=live.filter(m=>m.url&&(m.media_type==="image"||m.media_type==="video"));const docs=live.filter(m=>m.url&&(m.media_type==="document"||m.media_type==="audio"));const links=live.flatMap(m=>(m.body||"").match(/https?:\/\/\S+/g)||[]);if(!media.length&&!docs.length&&!links.length)return <p className="py-10 text-center text-sm text-zinc-500">{t.noResults}</p>;return <div className="space-y-4">{media.length>0&&<div className="grid grid-cols-3 gap-1.5">{media.map(m=>m.media_type==="image"?<img key={m.id} src={m.url} alt="" className="w-full aspect-square object-cover rounded-lg"/>:<video key={m.id} src={m.url} className="w-full aspect-square object-cover rounded-lg" muted playsInline/>)}</div>}{docs.map(m=><a key={m.id} href={m.url} target="_blank" rel="noreferrer" className="flex items-center gap-3 py-2.5 border-t border-border text-sm"><FileText className="w-4 h-4 text-[#E5BB70] shrink-0"/><span className="truncate">{m.media_type==="audio"?t.voiceMessage:t.document}</span></a>)}{links.map((u,i)=><a key={u+i} href={u} target="_blank" rel="noreferrer" className="flex items-center gap-3 py-2.5 border-t border-border text-sm text-[#E7BC7B]"><Link2 className="w-4 h-4 shrink-0"/><span className="truncate">{u}</span></a>)}</div>})()}</div></div>}<div className="m-4 rounded-2xl overflow-hidden border border-border bg-card"><button onClick={()=>setMembersModal("members")} className="w-full h-14 px-4 flex items-center gap-3 border-b border-border"><Users/><span className="flex-1 text-left">{t.currentMembers}</span><ChevronRight/></button></div>{canManageGroup(selected)&&<div className="m-4 rounded-2xl overflow-hidden border border-border bg-card"><button onClick={()=>setMembersModal("add")} className="w-full h-14 px-4 flex items-center gap-3 border-b border-border"><UserPlus/><span className="flex-1 text-left">{t.addMembers}</span><ChevronRight/></button><button onClick={()=>setMembersModal("admins")} className="w-full h-14 px-4 flex items-center gap-3"><ShieldCheck/><span className="flex-1 text-left">{t.admins}</span><ChevronRight/></button></div>}{muteSheet&&<div className="fixed inset-0 z-[62] bg-black/80 flex items-end" onClick={()=>setMuteSheet(false)}><div onClick={e=>e.stopPropagation()} className="w-full rounded-t-3xl bg-card border-t border-border p-5 pb-[max(20px,env(safe-area-inset-bottom))]"><div className="flex justify-between items-center mb-3"><b>{muteForLabel}</b><button onClick={()=>setMuteSheet(false)} aria-label={t.cancel}><X/></button></div><button onClick={()=>muteFor(8)} className="w-full py-3 px-2 text-left border-t border-border">{mute8hLabel}</button><button onClick={()=>muteFor(168)} className="w-full py-3 px-2 text-left border-t border-border">{mute1wLabel}</button><button onClick={()=>muteFor(null)} className="w-full py-3 px-2 text-left border-t border-border">{muteAlwaysLabel}</button><button onClick={()=>muteFor(0)} className="w-full py-3 px-2 text-left border-t border-border text-[#E7BC7B]">{t.unmute}</button></div></div>} <div className="m-4 rounded-2xl overflow-hidden border border-border bg-card"><button onClick={()=>setSafety(true)} className="w-full h-14 px-4 flex items-center gap-3"><ShieldCheck className="text-[#E5BB70]"/><span className="flex-1 text-left">{L("Community rules & safety","Reglas y seguridad de la Comunidad","Regras e segurança da Comunidade")}</span><ChevronRight/></button></div>{safety&&<SafetyRulesModal lang={lang} onClose={()=>setSafety(false)}/>}<div className="m-4 rounded-2xl border border-border bg-card"><button onClick={()=>setConfirmLeave(true)} className="w-full h-14 px-4 flex items-center gap-3 text-red-400"><LogOut/><span>{t.exit}</span></button>{canDeleteGroup(selected)&&<button onClick={()=>setConfirmDelGroup(true)} className="w-full h-14 px-4 flex items-center gap-3 text-red-400 border-t border-border"><Trash2/><span>{t.deleteGroup}</span></button>}</div>{confirmLeave&&<div className="fixed inset-0 z-[61] bg-black/80 grid place-items-center px-8" onClick={()=>setConfirmLeave(false)}><div onClick={e=>e.stopPropagation()} className="w-full max-w-sm rounded-3xl bg-card border border-border p-6"><b className="text-lg">{t.exit}</b><p className="mt-2 text-sm text-muted-foreground">{leaveConfirmBody}</p><div className="mt-6 flex gap-3"><button onClick={()=>setConfirmLeave(false)} className="flex-1 h-12 rounded-2xl bg-secondary">{t.cancel}</button><button onClick={leave} disabled={leaving} className="flex-1 h-12 rounded-2xl bg-red-500 text-black font-black">{t.exit}</button></div></div></div>}{confirmDelGroup&&<div className="fixed inset-0 z-[60] bg-black/80 grid place-items-center px-8" onClick={()=>setConfirmDelGroup(false)}><div onClick={e=>e.stopPropagation()} className="w-full max-w-sm rounded-3xl bg-card border border-border p-6"><b className="text-lg">{t.deleteGroup}</b><p className="mt-2 text-sm text-muted-foreground">{t.deleteGroupBody}</p><div className="mt-6 flex gap-3"><button onClick={()=>setConfirmDelGroup(false)} className="flex-1 h-12 rounded-2xl bg-secondary">{t.cancel}</button><button onClick={deleteGroupNow} className="flex-1 h-12 rounded-2xl bg-red-500 text-black font-black">{t.delete}</button></div></div></div>}{edit&&<div className="fixed inset-0 z-50 bg-black/70 flex items-end"><div className="w-full rounded-t-3xl bg-card p-5 pb-[max(20px,env(safe-area-inset-bottom))]"><div className="flex justify-between"><b>{t.edit}</b><button onClick={()=>setEdit(false)}><X/></button></div><button onClick={()=>photo.current?.click()} className="mt-5 w-full h-12 rounded-xl bg-secondary border border-border flex items-center justify-center gap-2 text-sm font-bold"><Camera className="w-4 h-4"/>{lang==="es"?"Cambiar foto del grupo":lang==="pt"?"Alterar foto do grupo":"Change group photo"}</button><input value={name} onChange={e=>setName(e.target.value)} className="mt-5 w-full h-12 bg-secondary rounded-xl px-3"/><textarea value={desc} onChange={e=>setDesc(e.target.value)} placeholder={t.desc} className="mt-3 w-full bg-secondary rounded-xl p-3" rows={4}/><button onClick={saveGroup} className="mt-4 w-full h-12 rounded-xl bg-[#5C061F] text-[#FFE6B2] font-black">{t.save}</button>{canDeleteGroup(selected)&&<button onClick={()=>{setEdit(false);setConfirmDelGroup(true)}} className="mt-3 w-full h-12 rounded-xl border border-red-500/40 bg-red-500/10 text-red-400 font-bold flex items-center justify-center gap-2"><Trash2 className="w-5 h-5"/>{t.deleteGroup}</button>}</div></div>}</div>;
 
  if(selected)return <div className="fixed inset-0 flex flex-col bg-background text-foreground pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]" style={{paddingTop:"env(safe-area-inset-top)"}}>
   <header className="shrink-0 min-h-16 px-2 bg-background text-foreground border-b border-border flex items-center gap-2 backdrop-blur"><button onClick={()=>{setSelected(null);if(me)loadGroups(me.id)}} aria-label={t.back} className="w-11 h-11 grid place-items-center"><ArrowLeft className="h-5 w-5"/></button><button onClick={()=>setInfo(true)} className="flex-1 min-w-0 flex items-center gap-2.5 text-left">{selected.avatar?<img src={selected.avatar} alt="" className="w-11 h-11 rounded-full object-cover ring-1 ring-white/10"/>:<span className="w-11 h-11 shrink-0 rounded-full border border-[#E5BB70]/45 bg-[#5C061F] grid place-items-center"><img src={brandLogo} alt="" className="h-full w-full rounded-full object-cover" /></span>}<div className="min-w-0"><b className="block truncate text-[15px] leading-tight">{selected.name}</b><span className="block truncate text-xs text-muted-foreground">{memberCountLabel(selected.memberCount ?? members.length)}</span></div></button>
@@ -1317,7 +1214,7 @@ export default function CommunityV2(){
 
   {chatSearch&&<div className="shrink-0 border-b border-border bg-background px-3 py-2"><div className="h-11 rounded-xl bg-secondary text-foreground border border-border px-3 flex items-center gap-2"><Search className="w-4 h-4 text-zinc-500"/><input autoFocus value={csq} onChange={e=>setCsq(e.target.value)} placeholder={searchMessagesLabel} className="flex-1 bg-transparent outline-none text-sm min-w-0"/><button onClick={()=>{setChatSearch(false);setCsq("")}} aria-label={t.cancel}><X className="w-4 h-4"/></button></div></div>}
   {pinned.length>0&&<div className="shrink-0 px-3 py-2 bg-zinc-950 border-b border-white/10 space-y-1.5">{pinned.slice(0,3).map(p=><div key={p.id} className="flex items-center gap-2"><button onClick={()=>jumpToMsg(p.id)} className="flex-1 min-w-0 flex items-center gap-2 text-left"><Pin className="w-4 h-4 text-[#E5BB70] shrink-0"/><span className="flex-1 min-w-0 truncate text-xs"><b className="text-[#E7BC7B]">{pinnedLabel}</b> <span className="text-zinc-300">{replyPreview(p)}</span></span></button>{canManageGroup(selected)&&<button onClick={()=>togglePin(p)} aria-label={unpinLabel} className="w-7 h-7 rounded-full bg-zinc-900 grid place-items-center shrink-0"><PinOff className="w-3.5 h-3.5 text-zinc-400"/></button>}</div>)}</div>}
-  <main ref={groupScroll} {...groupPull.bind} className="relative flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 pt-3 pb-6 space-y-3.5" style={chatBackgroundStyle}>
+  <main ref={groupScroll} {...groupPull.bind} className="relative flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 pt-3 pb-6 space-y-3.5">
     {chatSearch&&chatSearchTerm&&chatMessages.length===0&&<p role="status" className="py-7 text-center text-sm text-muted-foreground">{L("No matching messages in this chat.","No hay mensajes que coincidan en este chat.","Nenhuma mensagem correspondente nesta conversa.")}</p>}
     {chatMessages.map((m,mi,arr)=>{
      const s=senders[m.sender_id]||(m.sender_id===me?.id?{name:me?.name,avatar:me?.avatar}:undefined);
@@ -1348,7 +1245,7 @@ export default function CommunityV2(){
        onPointerMove={event=>moveMessageGesture(event,m)}
        onPointerUp={event=>endMessageGesture(event,m)}
        onPointerCancel={cancelMessageGesture}
-       style={{WebkitTouchCallout:"none",WebkitUserSelect:reactBar?.id===m.id?"none":undefined,touchAction:"pan-y",backgroundColor:m.mine?(chatPrefs.bubble==="#ff6a00"?"#5C061F":chatPrefs.bubble):undefined,transform:swipeVisual?.id===m.id?`translateX(${swipeVisual.offset}px)`:"translateX(0)",transition:swipeVisual?.id===m.id?"none":"transform 180ms ease-out"}}
+       style={{WebkitTouchCallout:"none",WebkitUserSelect:reactBar?.id===m.id?"none":undefined,touchAction:"pan-y",backgroundColor:m.mine?"#5C061F":undefined,transform:swipeVisual?.id===m.id?`translateX(${swipeVisual.offset}px)`:"translateX(0)",transition:swipeVisual?.id===m.id?"none":"transform 180ms ease-out"}}
       className={`group relative ${m.media_type==="audio"?"w-[min(76vw,310px)] max-w-[calc(100vw-68px)]":!m.mine?"max-w-[calc(86%-2.5rem)]":"max-w-[86%]"} select-none shadow-sm ${m.media_type==="audio"?`px-2.5 py-2 border border-slate-300/80 bg-gradient-to-br from-[#F2F4F7] to-[#C9CED6] text-slate-900 ${m.mine?"rounded-2xl rounded-tr-md":"rounded-2xl rounded-tl-md"}`:`px-3 py-2.5 ${m.mine?"rounded-2xl rounded-tr-md bg-[#5C061F] text-[#FFF4DE]":"rounded-2xl rounded-tl-md border border-[#D2AA67]/20 bg-[#211820] text-[#F8F4EE]"}`}`}
      >
       {reactBar?.id===m.id&&<div className={`absolute ${reactionPlacement.toolbarBelow?"top-full mt-2":"-top-14"} z-40 ${m.mine?"right-0":"left-0"} flex w-max max-w-[calc(100vw-24px)] items-center gap-0.5 overflow-x-auto overscroll-contain rounded-full bg-black border border-[#E5BB70]/40 shadow-xl shadow-black/60 px-1 py-1`}>
@@ -1416,7 +1313,7 @@ export default function CommunityV2(){
      <header className="sticky top-0 z-20 flex h-14 items-center border-b border-[#BA9259]/20 bg-background/95 px-2 backdrop-blur"><button onClick={()=>setMessageInfo(null)} aria-label={t.back} className="grid h-11 w-11 place-items-center"><ArrowLeft className="h-5 w-5"/></button><b className="flex-1 pr-11 text-center text-[17px]">{messageInfoLabel}</b></header>
      <div className="mx-auto max-w-xl px-4 pb-8 pt-6">
       <div className={`flex pb-6 ${messageInfo.sender_id===me?.id?"justify-end":"justify-start"}`}>
-       <div className={`max-w-[88%] rounded-2xl px-3 py-2.5 shadow-sm ${messageInfo.sender_id===me?.id?"rounded-tr-md text-white":"rounded-tl-md bg-zinc-900 text-zinc-100"}`} style={messageInfo.sender_id===me?.id?{backgroundColor:chatPrefs.bubble}:undefined}>
+       <div className={`max-w-[88%] rounded-2xl px-3 py-2.5 shadow-sm ${messageInfo.sender_id===me?.id?"rounded-tr-md text-white":"rounded-tl-md bg-zinc-900 text-zinc-100"}`} style={messageInfo.sender_id===me?.id?{backgroundColor:"#5C061F"}:undefined}>
         {messageInfo.sender_id!==me?.id&&<p className="mb-1 text-xs font-semibold text-[#E8BD74]">{senders[messageInfo.sender_id]?.name||t.member}</p>}
         {messageInfo.body&&<p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-[15px] leading-[1.45]">{renderBody(messageInfo.body)}</p>}
         {messageInfo.media_type==="image"&&messageInfo.url&&<img src={messageInfo.url} alt="" onClick={()=>setImageViewer({url:messageInfo.url!,title:messageInfo.sender_id===me?.id?(me?.name||t.you):(senders[messageInfo.sender_id]?.name||t.member)})} className="max-h-64 rounded-xl object-cover cursor-zoom-in"/>}
@@ -1473,20 +1370,6 @@ export default function CommunityV2(){
  </div></div></header>
  <div ref={setMinimizedCallHost} className="shrink-0 empty:hidden" />
  {livePrayerInvite}
- <AlertDialog open={!!incomingGroupInvite} onOpenChange={open=>{if(!open&&!acceptingGroupInvite)dismissGroupInvite();}}>
-  <AlertDialogContent className="z-[190]">
-   <AlertDialogHeader>
-    <AlertDialogTitle>{L("Group invitation","Invitación a un grupo","Convite para um grupo")}</AlertDialogTitle>
-    <AlertDialogDescription>{L("Join this Prayer & Fire group with your signed-in account?","¿Quieres unirte a este grupo de Prayer & Fire con la cuenta que tienes abierta?","Deseja entrar neste grupo de Prayer & Fire com sua conta atual?")}</AlertDialogDescription>
-   </AlertDialogHeader>
-   <AlertDialogFooter>
-    <AlertDialogCancel disabled={acceptingGroupInvite}>{t.cancel}</AlertDialogCancel>
-    <AlertDialogAction disabled={acceptingGroupInvite} onClick={event=>{event.preventDefault();void acceptGroupInvite();}}>
-     {acceptingGroupInvite?t.loading:L("Join group","Unirme al grupo","Entrar no grupo")}
-    </AlertDialogAction>
-   </AlertDialogFooter>
-  </AlertDialogContent>
- </AlertDialog>
  <AlertDialog open={generalCallPrompt} onOpenChange={setGeneralCallPrompt}>
   <AlertDialogContent className="z-[190]">
    <AlertDialogHeader>
@@ -1530,7 +1413,6 @@ export default function CommunityV2(){
   <div role="dialog" aria-modal="true" aria-label={t.options} onClick={event => event.stopPropagation()}
    className="w-full rounded-t-2xl border-t border-border bg-popover px-4 pt-2 text-popover-foreground pb-[max(16px,env(safe-area-inset-bottom))]">
    <div className="flex items-center justify-between"><b>{t.options}</b><button type="button" onClick={() => setCommunityMenu(false)} aria-label={t.cancel} className="grid size-11 place-items-center"><X size={19} /></button></div>
-   <button type="button" onClick={()=>{setCommunityMenu(false);setDiscoverOpen(true);void loadDiscover()}} className="flex min-h-12 w-full items-center gap-3 border-t border-border text-left"><Users size={19}/>{L("Explore community groups","Explorar grupos de la comunidad","Explorar grupos da comunidade")}</button>
    {isStaff && <button type="button" onClick={() => { setCommunityMenu(false); setPanel(true); }} className="flex min-h-12 w-full items-center gap-3 border-t border-border text-left">
     <ShieldCheck size={19} />{L("Administration and moderation", "Administración y moderación", "Administração e moderação")}
    </button>}
@@ -1541,13 +1423,6 @@ export default function CommunityV2(){
  </div>}
 
 
-<Dialog open={discoverOpen} onOpenChange={setDiscoverOpen}>
-  <DialogContent className="max-h-[80dvh] w-[calc(100%-2rem)] max-w-md overflow-y-auto rounded-2xl">
-    <DialogTitle>{L("Explore community groups","Explorar grupos de la comunidad","Explorar grupos da comunidade")}</DialogTitle>
-    <DialogDescription className="sr-only">{L("Browse groups you can join.","Consulta los grupos a los que puedes unirte.","Veja os grupos dos quais você pode participar.")}</DialogDescription>
-    <div>{discoverLoading?<p className="mt-2 text-xs text-muted-foreground">{t.loading}</p>:discoverList.filter(group=>!groups.some(joined=>joined.id===group.id)).map(group=><div key={group.id} className="mt-3 flex items-center justify-between gap-3 border-t border-border pt-3"><div className="min-w-0"><p className="truncate text-sm font-medium">{group.name}</p><p className="truncate text-xs text-muted-foreground">{group.description||""}</p></div><button onClick={()=>joinPublicGroup(group)} className="shrink-0 rounded-xl border border-[#E5BB70]/40 px-3 py-2 text-xs font-bold text-[#E5BB70]">{L("Join","Unirse","Entrar")}</button></div>)}</div>
-  </DialogContent>
-</Dialog>
 <div className="shrink-0 px-4 pt-3 pb-2">
  <div className="flex min-h-11 items-center gap-2 rounded-2xl border border-border bg-secondary px-3"><Search aria-hidden="true" className="size-5 shrink-0 text-muted-foreground"/><input type="search" value={q} onChange={e=>setQ(e.target.value)} aria-label={L("Search chats","Buscar chats","Buscar conversas")} placeholder={t.search} className="min-w-0 flex-1 bg-transparent outline-none [&::-webkit-search-cancel-button]:hidden"/>{q&&<button type="button" aria-label={L("Clear search","Borrar búsqueda","Limpar busca")} onClick={()=>setQ("")} className="grid size-10 shrink-0 place-items-center rounded-full hover:bg-accent"><X className="size-4"/></button>}</div>
  {showArchived?<button type="button" onClick={()=>setShowArchived(false)} className="mt-1 flex min-h-11 items-center gap-2 text-sm font-medium"><ArrowLeft className="size-4"/>{activeLabel}</button>:<div className="mt-2 flex gap-2 overflow-x-auto pb-1" role="group" aria-label={L("Chat filters","Filtros de chat","Filtros de conversa")}>
@@ -1567,5 +1442,5 @@ export default function CommunityV2(){
     setSelected(g);
     openCall({groupId:g.id,name:g.name,userId:me.id,userName:me.name||t.member,userAvatar:me.avatar,language:lang,notifyOnStart:false});
    }}>{connectedRoomId === g.id ? L("Return", "Volver", "Voltar") : L("Join", "Unirse", "Entrar")}</button>}
- </div>)}</div>{noAccessGroup&&<div className="fixed inset-0 z-[130] bg-black/80 grid place-items-center px-8" onClick={()=>setNoAccessGroup(null)}><div onClick={e=>e.stopPropagation()} className="w-full max-w-sm rounded-3xl bg-card border border-border p-6 text-center">{noAccessGroup.avatar?<img src={noAccessGroup.avatar} alt="" className="w-16 h-16 rounded-full object-cover mx-auto"/>:<span className="w-16 h-16 rounded-full bg-[#5C061F] border border-[#E5BB70]/45 mx-auto grid place-items-center"><img src={brandLogo} alt="" className="h-full w-full rounded-full object-cover" /></span>}<b className="block mt-4 text-lg">{noAccessGroup.name}</b><p className="mt-1 text-xs text-muted-foreground">{noAccessGroup.memberCount} {noAccessGroup.memberCount===1?t.member:t.members}</p><b className="block mt-4 text-[#E5BB70] text-sm">{t.noAccessTitle}</b><p className="mt-2 text-sm text-muted-foreground">{t.noAccessBody}</p><button onClick={()=>setNoAccessGroup(null)} className="mt-6 w-full h-12 rounded-2xl bg-secondary">{t.back}</button></div></div>}{pushSheet&&<div className="fixed inset-0 z-[140] bg-black/80 flex items-end" onClick={()=>setPushSheet(false)}><div onClick={e=>e.stopPropagation()} className="w-full rounded-t-3xl bg-card border-t border-border p-5 pb-[max(20px,env(safe-area-inset-bottom))]"><div className="flex justify-between items-center mb-3"><b>{pushSettingsLabel}</b><button onClick={()=>setPushSheet(false)} aria-label={t.cancel}><X/></button></div><PushToggle lang={lang}/></div></div>}{canCreate&&<CreateGroupModal open={create} onClose={()=>setCreate(false)} onCreate={createGroup} language={lang}/>}</div></div>;
+ </div>)}</div>{pushSheet&&<div className="fixed inset-0 z-[140] bg-black/80 flex items-end" onClick={()=>setPushSheet(false)}><div onClick={e=>e.stopPropagation()} className="w-full rounded-t-3xl bg-card border-t border-border p-5 pb-[max(20px,env(safe-area-inset-bottom))]"><div className="flex justify-between items-center mb-3"><b>{pushSettingsLabel}</b><button onClick={()=>setPushSheet(false)} aria-label={t.cancel}><X/></button></div><PushToggle lang={lang}/></div></div>}{canCreate&&<CreateGroupModal open={create} onClose={()=>setCreate(false)} onCreate={createGroup} language={lang}/>}</div></div>;
 }
