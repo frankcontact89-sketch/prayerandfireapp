@@ -235,6 +235,17 @@ export function BibleScreen({ t, language, initialRef, onInitialRefApplied, onEx
   const [verseIdx, setVerseIdx] = useState(() => Number(localStorage.getItem(VERSE_KEY) || 0));
   const [audioRate, setAudioRate] = useState<number>(() => Number(localStorage.getItem(RATE_KEY) || 1));
   const speakingRef = React.useRef(false);
+  const speechRequestRef = useRef(0);
+  const speechTimerRef = useRef<number | null>(null);
+  const stopSpeech = () => {
+    speechRequestRef.current += 1;
+    speakingRef.current = false;
+    if (speechTimerRef.current !== null) {
+      window.clearTimeout(speechTimerRef.current);
+      speechTimerRef.current = null;
+    }
+    try { window.speechSynthesis?.cancel(); } catch { /* Audio is already stopped in the UI. */ }
+  };
   const verseRefsRef = useRef<Record<number, HTMLDivElement | null>>({});
   const longPressTimerRef = useRef<number | null>(null);
   const longPressFiredRef = useRef(false);
@@ -283,10 +294,7 @@ export function BibleScreen({ t, language, initialRef, onInitialRefApplied, onEx
   }, [mode, bookIdx, chapterIdx, view, fontSize, lineHeight, fontFamily, verseIdx, audioRate]);
 
   useEffect(() => {
-    return () => {
-      window.speechSynthesis?.cancel();
-      speakingRef.current = false;
-    };
+    return stopSpeech;
   }, []);
 
   // Pre-load voices (Chrome populates them asynchronously).
@@ -315,7 +323,8 @@ export function BibleScreen({ t, language, initialRef, onInitialRefApplied, onEx
     const cIdx = Math.max(0, Math.min(initialRef.chapter - 1, targetBook.chapters.length - 1));
     const chapterLen = targetBook.chapters[cIdx]?.length || 1;
     const vIdx = Math.max(0, Math.min(initialRef.verse - 1, chapterLen - 1));
-    try { window.speechSynthesis?.cancel(); } catch {}
+    stopSpeech();
+    setIsSpeaking(false);
     setBookIdx(idx);
     setChapterIdx(cIdx);
     setVerseIdx(vIdx);
@@ -404,19 +413,22 @@ export function BibleScreen({ t, language, initialRef, onInitialRefApplied, onEx
     return results;
   }, [query, books]);
 
-  const toggleFavorite = (verse: Favorite) => {
-    const exists = favorites.find(
-      (item) =>
+  const toggleFavorites = (verses: Favorite[]) => {
+    const next = [...favorites];
+    for (const verse of verses) {
+      const index = next.findIndex((item) =>
         item.translation === verse.translation &&
         item.book === verse.book &&
         item.chapter === verse.chapter &&
         item.verse === verse.verse,
-    );
-
-    const next = exists ? favorites.filter((item) => item !== exists) : [verse, ...favorites];
-    setFavorites(next);
+      );
+      if (index === -1) next.unshift(verse);
+      else next.splice(index, 1);
+    }
     saveFavorites(next);
+    setFavorites(next);
   };
+  const toggleFavorite = (verse: Favorite) => toggleFavorites([verse]);
 
   const isFav = (book: string, chapter: number, verse: number) =>
     favorites.some(
@@ -484,7 +496,16 @@ export function BibleScreen({ t, language, initialRef, onInitialRefApplied, onEx
     } catch {}
   };
 
-  const speechSupported = typeof window !== "undefined" && "speechSynthesis" in window;
+  const speechSupported = typeof window !== "undefined" && Boolean(window.speechSynthesis)
+    && typeof window.SpeechSynthesisUtterance === "function";
+
+  const queueSpeech = (callback: () => void, delay: number) => {
+    if (speechTimerRef.current !== null) window.clearTimeout(speechTimerRef.current);
+    speechTimerRef.current = window.setTimeout(() => {
+      speechTimerRef.current = null;
+      callback();
+    }, delay);
+  };
 
   const speakVerseAt = (bIdx: number, cIdx: number, vIdx: number) => {
     if (!books) return;
@@ -513,7 +534,7 @@ export function BibleScreen({ t, language, initialRef, onInitialRefApplied, onEx
       setBookIdx(nextBook);
       setChapterIdx(nextChapter);
       setVerseIdx(0);
-      setTimeout(() => speakVerseAt(nextBook, nextChapter, 0), 250);
+      queueSpeech(() => speakVerseAt(nextBook, nextChapter, 0), 250);
       return;
     }
 
@@ -521,50 +542,50 @@ export function BibleScreen({ t, language, initialRef, onInitialRefApplied, onEx
     setChapterIdx(cIdx);
     setVerseIdx(vIdx);
 
-    const text = verses[vIdx];
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = speechLang;
-    utterance.rate = audioRate;
-    utterance.pitch = 1;
-    const voice = pickVoice(speechLang);
-    if (voice) utterance.voice = voice;
-
-    utterance.onend = () => {
-      if (!speakingRef.current) return;
-      speakVerseAt(bIdx, cIdx, vIdx + 1);
-    };
-    utterance.onerror = () => {
-      speakingRef.current = false;
+    stopSpeech();
+    const request = speechRequestRef.current;
+    const fail = () => {
+      if (request !== speechRequestRef.current) return;
+      stopSpeech();
       setIsSpeaking(false);
+      setAudioUnavailable(true);
     };
+    try {
+      const utterance = new SpeechSynthesisUtterance(verses[vIdx]);
+      utterance.lang = speechLang;
+      utterance.rate = audioRate;
+      utterance.pitch = 1;
+      const voice = pickVoice(speechLang);
+      if (voice) utterance.voice = voice;
 
-    window.speechSynthesis.cancel();
-    window.speechSynthesis.speak(utterance);
-    speakingRef.current = true;
-    setIsSpeaking(true);
-    updateMediaSession(bIdx, cIdx, vIdx);
+      utterance.onend = () => {
+        if (request !== speechRequestRef.current || !speakingRef.current) return;
+        speakVerseAt(bIdx, cIdx, vIdx + 1);
+      };
+      utterance.onerror = fail;
+      setAudioUnavailable(false);
+      speakingRef.current = true;
+      setIsSpeaking(true);
+      window.speechSynthesis.speak(utterance);
+      updateMediaSession(bIdx, cIdx, vIdx);
+    } catch {
+      fail();
+    }
+  };
+
+  const pauseAudio = () => {
+    stopSpeech();
+    setIsSpeaking(false);
   };
 
   const playChapter = () => {
     if (!currentBook || !currentVerses.length) return;
-    if (!speechSupported) {
-      setAudioUnavailable(true);
-      return;
-    }
     if (isSpeaking) {
-      speakingRef.current = false;
-      window.speechSynthesis.cancel();
-      setIsSpeaking(false);
+      pauseAudio();
       return;
     }
     const startVerse = verseIdx < currentVerses.length ? verseIdx : 0;
     speakVerseAt(bookIdx, chapterIdx, startVerse);
-  };
-
-  const pauseAudio = () => {
-    speakingRef.current = false;
-    window.speechSynthesis?.cancel();
-    setIsSpeaking(false);
   };
 
   const resumeAudio = () => {
@@ -602,9 +623,8 @@ export function BibleScreen({ t, language, initialRef, onInitialRefApplied, onEx
       }
     }
     if (isSpeaking) {
-      speakingRef.current = false;
-      window.speechSynthesis.cancel();
-      setTimeout(() => speakVerseAt(nb, nc, nv), 100);
+      stopSpeech();
+      queueSpeech(() => speakVerseAt(nb, nc, nv), 100);
     } else {
       setBookIdx(nb); setChapterIdx(nc); setVerseIdx(nv);
       updateMediaSession(nb, nc, nv);
@@ -614,9 +634,8 @@ export function BibleScreen({ t, language, initialRef, onInitialRefApplied, onEx
   // If rate changes while playing, restart current verse with new settings.
   useEffect(() => {
     if (!isSpeaking) return;
-    speakingRef.current = false;
-    window.speechSynthesis.cancel();
-    setTimeout(() => speakVerseAt(bookIdx, chapterIdx, verseIdx), 50);
+    stopSpeech();
+    queueSpeech(() => speakVerseAt(bookIdx, chapterIdx, verseIdx), 50);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [audioRate]);
 
@@ -660,10 +679,9 @@ export function BibleScreen({ t, language, initialRef, onInitialRefApplied, onEx
   }, [view]);
 
   const playFromVerse = (idx: number) => {
-    speakingRef.current = false;
-    window.speechSynthesis?.cancel();
+    stopSpeech();
     setShowResumeBanner(false);
-    setTimeout(() => speakVerseAt(bookIdx, chapterIdx, idx), 60);
+    speakVerseAt(bookIdx, chapterIdx, idx);
   };
 
   const startLongPress = (idx: number) => {
@@ -859,16 +877,18 @@ export function BibleScreen({ t, language, initialRef, onInitialRefApplied, onEx
     );
   }
 
+  const audioError = audioUnavailable && (
+    <div className={`rounded-xl border px-3 py-2 text-sm flex items-center gap-2 ${card}`}>
+      <span role="status" className="flex-1">{tr("bible_audio_unavailable", "Audio reading is not available on this device.")}</span>
+      <button type="button" onClick={() => setAudioUnavailable(false)} aria-label={tr("close", "Close")} className="shrink-0 grid place-items-center min-w-[44px] min-h-[44px]">
+        <X className="w-4 h-4" />
+      </button>
+    </div>
+  );
+
   return (
     <div className={`${pageBg}`}>
-      {audioUnavailable && (
-        <div className="mx-4 mt-3 rounded-2xl border border-[#E5BB70]/30 bg-[#5C061F]/10 px-4 py-3 text-sm text-[#E5BB70] flex items-start gap-3">
-          <span className="flex-1">{tr("bible_audio_unavailable", "Audio reading is not available on this device.")}</span>
-          <button onClick={() => setAudioUnavailable(false)} aria-label={tr("close", "Close")} className="shrink-0">
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      )}
+      {!showReaderSettings && audioUnavailable && <div className="mx-4 mt-3">{audioError}</div>}
       <div>
         {view === "books" && (
           <>
@@ -1305,6 +1325,8 @@ export function BibleScreen({ t, language, initialRef, onInitialRefApplied, onEx
                 />
               </div>
 
+              {audioError}
+
               <button
                 onClick={playChapter}
                 className="w-full rounded-xl bg-[#5C061F] text-white font-semibold py-3 flex items-center justify-center gap-2"
@@ -1525,15 +1547,13 @@ export function BibleScreen({ t, language, initialRef, onInitialRefApplied, onEx
                       icon: <Star className="w-5 h-5" />,
                       label: tr("favorite", "Favorite"),
                       onClick: () => {
-                        applyAll((idx) =>
-                          toggleFavorite({
-                            translation,
-                            book: currentBook.name,
-                            chapter: chapterN,
-                            verse: idx + 1,
-                            text: currentVerses[idx],
-                          }),
-                        );
+                        toggleFavorites(sorted.map((idx) => ({
+                          translation,
+                          book: currentBook.name,
+                          chapter: chapterN,
+                          verse: idx + 1,
+                          text: currentVerses[idx],
+                        })));
                         clearSelection();
                       },
                     },
