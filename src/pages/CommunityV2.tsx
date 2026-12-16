@@ -13,10 +13,8 @@ import{ArrowLeft,Ban,Bell,BellOff,Camera,Check,CheckCheck,Clock,Copy,FileText,Fl
 import{supabase}from"@/integrations/supabase/client";
 import { useBrandLogo } from "@/hooks/useBrandLogo";
 import CreateGroupModal,{type CreatedGroup}from"@/components/community/CreateGroupModal";
-import DirectMessages from "@/components/community/DirectMessages";
 import { Capacitor } from "@capacitor/core";
 import { Share } from "@capacitor/share";
-import { useContactSearch } from "@/components/community/contactSearch";
 import AccessGate from"@/components/community/AccessGate";
 import CommunityAdminPanel from"@/components/community/CommunityAdminPanel";
 import MembersModal from"@/components/community/MembersModal";
@@ -33,15 +31,14 @@ import{dict}from"@/components/community/i18n";
 import{isBlockedContent}from"@/lib/content-filter";
 import SafetyRulesModal from"@/components/community/SafetyRulesModal";
 import PushToggle from"@/components/community/PushToggle";
-import{ackDelivered,pushPreferred,resumePush,takeDirectPushOpen,takePushOpen}from"@/lib/push";
+import{ackDelivered,pushPreferred,resumePush,takePushOpen}from"@/lib/push";
 
 
 
 type GroupPreview={own:boolean; name?:string; body?:string; media:boolean};
 type Group=CreatedGroup&{preview?:GroupPreview;stamp?:string;role?:string;createdBy?:string;muted?:boolean;mutedUntil?:string|null;archived?:boolean;memberCount?:number;description?:string};
-type DirectThread={id:string;username:string|null;avatar_url:string|null;body:string;created_at:string;unread:number};
 // Process memory only: no message bodies, expiring media links or cached permissions.
-let inboxCache:{uid:string;stamp:number;groups:Group[];direct:DirectThread[]}|null=null;
+let inboxCache:{uid:string;stamp:number;groups:Group[]}|null=null;
 const inboxTtl=30_000;
 type DiscoverGroup={id:string;name:string;description?:string|null;avatar?:string;memberCount:number};
 type Msg={id:string;sender_id:string;body?:string|null;media_url?:string|null;media_type?:string|null;created_at:string;deleted_at?:string|null;starred?:boolean;reply_to?:string|null;pinned_at?:string|null;mine?:boolean;url?:string};
@@ -141,13 +138,6 @@ export default function CommunityV2(){
  const [generalInviteGroups, setGeneralInviteGroups] = useState<string[]>([]);
  const [groupCallPrompt, setGroupCallPrompt] = useState(false);
  const [prayerInvitees, setPrayerInvitees] = useState<string[]>([]);
- const [newConversation, setNewConversation] = useState(false);
- const [contactQuery, setContactQuery] = useState("");
- const [directPeer, setDirectPeer] = useState<{id:string;name:string}>();
- const [directThreads, setDirectThreads] = useState<DirectThread[]>([]);
- const [directListError, setDirectListError] = useState(false);
- const [directListLoading, setDirectListLoading] = useState(true);
- const { people: contacts, loading: contactsLoading, failed: contactsFailed } = useContactSearch(contactQuery, newConversation);
  const [communityMenu, setCommunityMenu] = useState(false);
  const [discoverOpen, setDiscoverOpen] = useState(false);
  const groupScroll = useRef<HTMLElement>(null);
@@ -155,7 +145,7 @@ export default function CommunityV2(){
  const [livePrayerProfiles, setLivePrayerProfiles] = useState<{ id: string; avatar_url: string | null; username: string | null }[]>([]);
  const [groupPrayerActivity, setGroupPrayerActivity] = useState<Record<string, PreviewParticipant[]>>({});
  const [liveRooms, setLiveRooms] = useState<Record<string, number>>({});
- const[groups,setGroups]=useState<Group[]>([]),[selected,setSelected]=useState<Group|null>(null),[msgs,setMsgs]=useState<Msg[]>([]),[senders,setSenders]=useState<Record<string,Sender>>({}),[q,setQ]=useState(""),[filter,setFilter]=useState<"all"|"unread"|"groups">("all"),[create,setCreate]=useState(false),[info,setInfo]=useState(false),[rec,setRec]=useState(false),[edit,setEdit]=useState(false),[name,setName]=useState(""),[desc,setDesc]=useState(""),[confirmDel,setConfirmDel]=useState<Msg|null>(null),[menu,setMenu]=useState<Msg|null>(null),[replyTo,setReplyTo]=useState<Msg|null>(null),[reactions,setReactions]=useState<Record<string,Rx[]>>({}),[reactBar,setReactBar]=useState<Msg|null>(null),[emojiPicker,setEmojiPicker]=useState<Msg|null>(null),[rxDetail,setRxDetail]=useState<Msg|null>(null),[starredIds,setStarredIds]=useState<Set<string>>(new Set()),[flash,setFlash]=useState("");
+ const[groups,setGroups]=useState<Group[]>([]),[selected,setSelected]=useState<Group|null>(null),[msgs,setMsgs]=useState<Msg[]>([]),[senders,setSenders]=useState<Record<string,Sender>>({}),[q,setQ]=useState(""),[filter,setFilter]=useState<"all"|"unread">("all"),[create,setCreate]=useState(false),[info,setInfo]=useState(false),[rec,setRec]=useState(false),[edit,setEdit]=useState(false),[name,setName]=useState(""),[desc,setDesc]=useState(""),[confirmDel,setConfirmDel]=useState<Msg|null>(null),[menu,setMenu]=useState<Msg|null>(null),[replyTo,setReplyTo]=useState<Msg|null>(null),[reactions,setReactions]=useState<Record<string,Rx[]>>({}),[reactBar,setReactBar]=useState<Msg|null>(null),[emojiPicker,setEmojiPicker]=useState<Msg|null>(null),[rxDetail,setRxDetail]=useState<Msg|null>(null),[starredIds,setStarredIds]=useState<Set<string>>(new Set()),[flash,setFlash]=useState("");
  const[chatSearch,setChatSearch]=useState(false),[csq,setCsq]=useState(""),[mediaOpen,setMediaOpen]=useState(false),[imageViewer,setImageViewer]=useState<{url:string;title?:string}|null>(null),[readCounts,setReadCounts]=useState<Record<string,number>>({}),[deliveredCounts,setDeliveredCounts]=useState<Record<string,number>>({});
  const[pushSheet,setPushSheet]=useState(false);
  const[sending,setSending]=useState(false);
@@ -189,7 +179,7 @@ export default function CommunityV2(){
   });
  };
 
- const groupFetchSeq=useRef(0),directFetchSeq=useRef(0);
+ const groupFetchSeq=useRef(0);
  const[listLoading,setListLoading]=useState(true),[listError,setListError]=useState(false);
  const[discoverList,setDiscoverList]=useState<DiscoverGroup[]>([]),[discoverLoading,setDiscoverLoading]=useState(false),[noAccessGroup,setNoAccessGroup]=useState<DiscoverGroup|null>(null),[confirmDelGroup,setConfirmDelGroup]=useState(false),[confirmLeave,setConfirmLeave]=useState(false),[showArchived,setShowArchived]=useState(false);
  const file=useRef<HTMLInputElement>(null),photo=useRef<HTMLInputElement>(null),end=useRef<HTMLDivElement>(null);
@@ -473,11 +463,9 @@ export default function CommunityV2(){
    if(!user){inboxCache=null;setAccess("none");return}
    inboxUid.current=user.id;
    const cached=inboxCache;
-   setDirectListError(false);
-   setDirectListLoading(!(cached?.uid===user.id&&Date.now()-cached.stamp<inboxTtl));
    if(cached?.uid===user.id&&Date.now()-cached.stamp<inboxTtl){
-    setGroups(cached.groups);setDirectThreads(cached.direct);setListLoading(false);
-   }else{inboxCache=null;setGroups([]);setDirectThreads([]);setListLoading(true)}
+    setGroups(cached.groups);setListLoading(false);
+   }else{inboxCache=null;setGroups([]);setListLoading(true)}
    setMe({id:user.id,name:user.email?.split("@")[0]||""});
    // Any authenticated member can view their own RLS-protected conversations.
    // Administrative actions stay denied until fresh authorization arrives.
@@ -498,25 +486,24 @@ export default function CommunityV2(){
    if(event!=="SIGNED_OUT"&&!(uid&&uid!==inboxUid.current&&(inboxUid.current||event==="SIGNED_IN")))return;
    authEpoch+=1;inboxUid.current=null;inboxCache=null;groupMemory.current.clear();
    setGroupDrafts({});
-   groupFetchSeq.current+=1;directFetchSeq.current+=1;messageLoadSeq.current+=1;
-   setDirectListError(false);setDirectListLoading(true);
-   setMe(null);setGroups([]);setDirectThreads([]);setSelected(null);setDirectPeer(undefined);setMsgs([]);
+   groupFetchSeq.current+=1;messageLoadSeq.current+=1;
+   setMe(null);setGroups([]);setSelected(null);setMsgs([]);
    setFreshMembership(null);setPendingDeepLink(null);
-   setBlocks([]);setStaffRole(null);setCanCreate(false);setNewConversation(false);setContactQuery("");
+   setBlocks([]);setStaffRole(null);setCanCreate(false);
    inviteOperation.current=null;setInviteBusy(false);setIssuedInvite(null);setInviteQr(null);setRevokeInviteFor(null);
    setAccess(uid?"loading":"none");
    clearTimeout(authRestart);
    if(uid)authRestart=setTimeout(()=>{if(alive)void bootstrap();},0);
   });
   void bootstrap();
-  return()=>{alive=false;clearTimeout(authRestart);inboxUid.current=null;groupFetchSeq.current+=1;directFetchSeq.current+=1;subscription.unsubscribe()};
+  return()=>{alive=false;clearTimeout(authRestart);inboxUid.current=null;groupFetchSeq.current+=1;subscription.unsubscribe()};
  },[loadAccess,loadGroups,sessionCheckAttempt]);
 
  useEffect(()=>{
   const uid=me?.id;
-  if(!uid||uid!==inboxUid.current||listLoading||directListLoading||listError||directListError||access!=="approved")return;
-  inboxCache={uid,stamp:Date.now(),groups:groups.map(group=>({...group,role:undefined,createdBy:undefined,avatar:undefined,subtitle:group.description||"",preview:undefined})),direct:directThreads.map(thread=>({...thread,avatar_url:null,body:""}))};
- },[access,directListError,directListLoading,directThreads,groups,listError,listLoading,me?.id]);
+  if(!uid||uid!==inboxUid.current||listLoading||listError||access!=="approved")return;
+  inboxCache={uid,stamp:Date.now(),groups:groups.map(group=>({...group,role:undefined,createdBy:undefined,avatar:undefined,subtitle:group.description||"",preview:undefined}))};
+ },[access,groups,listError,listLoading,me?.id]);
 
 
  useEffect(()=>{visibleMessageIds.current=msgs.map(m=>m.id)},[msgs]);
@@ -619,7 +606,7 @@ export default function CommunityV2(){
 
 
  const matchesChat=(name:string,preview:string)=>normalizeCommunitySearch(name+" "+preview).includes(normalizeCommunitySearch(q));
- const visible=groups.filter(g=>showArchived===!!g.archived&&(showArchived||filter!=="unread"||g.unread>0)&&matchesChat(g.name,groupSubtitle(g)));
+ const visible=groups.filter(g=>showArchived===!!g.archived&&(showArchived||filter!=="unread"||g.unread>0)&&matchesChat(g.name,groupSubtitle(g))).sort((a,b)=>(b.stamp??"").localeCompare(a.stamp??""));
 
  useEffect(()=>{
   if(!selected||!me){setChatPrefs({wallpaper:"default",bubble:"#5C061F"});return}
@@ -643,78 +630,16 @@ export default function CommunityV2(){
   toast(L("You joined the group","Te uniste al grupo","Você entrou no grupo"));
  };
 
- const readDirectThreads = useMemo(()=>serializeRefreshByScope(async (uid) => {
-  if(inboxUid.current!==uid)return;
-  const seq=++directFetchSeq.current;
-  const {data,error} = await supabase.rpc("community_direct_threads");
-  if(inboxUid.current!==uid||directFetchSeq.current!==seq)return;
-  setDirectListError(!!error);
-  setDirectListLoading(false);
-  if(data) setDirectThreads(data);
- }),[]);
- const refreshDirectThreads=useCallback((join=false)=>{const uid=inboxUid.current;return uid?readDirectThreads(uid,join):Promise.resolve()},[readDirectThreads]);
  const communityUserId: string | undefined = me?.id;
- useEffect(() => {
-  if (!communityUserId || access !== "approved") return;
-  void refreshDirectThreads();
-  const channel = supabase.channel(`community-direct-list:${communityUserId}`)
-   .on("postgres_changes", {event:"*",schema:"public",table:"community_direct_messages",filter:`recipient_id=eq.${communityUserId}`}, () => {void refreshDirectThreads();})
-   .on("postgres_changes", {event:"INSERT",schema:"public",table:"community_direct_messages",filter:`sender_id=eq.${communityUserId}`}, () => {void refreshDirectThreads();})
-   .on("postgres_changes", {event:"INSERT",schema:"public",table:"community_group_members",filter:`user_id=eq.${communityUserId}`}, () => {void loadGroups(communityUserId);})
-   .subscribe();
-  const refreshAfterResume = () => {
-   if(document.visibilityState==="visible"){void refreshDirectThreads();void loadGroups(communityUserId);}
-  };
-  document.addEventListener("visibilitychange",refreshAfterResume);
-  return () => {document.removeEventListener("visibilitychange",refreshAfterResume);void supabase.removeChannel(channel);};
- },[communityUserId,access,refreshDirectThreads,loadGroups]);
  useEffect(()=>{
   if(!communityUserId||access!=="approved")return;
-  let live=true;
-  const reveal=async()=>{
-   const peer=takeDirectPushOpen(communityUserId);
-   if(!peer||peer===communityUserId||!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(peer))return;
-   // RLS prevents a deep link from exposing another account's messages.
-   const response=await supabase.from("community_direct_messages").select("id").eq("sender_id",peer)
-    .eq("recipient_id",communityUserId).limit(1).maybeSingle();
-   if(!live||inboxUid.current!==communityUserId||response.error||!response.data)return;
-   const profile=await supabase.from("profiles").select("username").eq("id",peer).maybeSingle();
-   if(!live||inboxUid.current!==communityUserId)return;
-   setSelected(null);setDirectPeer({id:peer,name:profile.data?.username||""});
+  const refreshAfterResume=()=>{
+   if(document.visibilityState==="visible")void loadGroups(communityUserId,true);
   };
-  void reveal();
-  window.addEventListener("pf-push-direct",reveal);
-  return()=>{live=false;window.removeEventListener("pf-push-direct",reveal);};
- },[communityUserId,access]);
+  document.addEventListener("visibilitychange",refreshAfterResume);
+  return ()=>document.removeEventListener("visibilitychange",refreshAfterResume);
+ },[communityUserId,access,loadGroups]);
 
- type DirectPreference={favorite?:boolean;archived?:boolean};
- type DirectPrefs=Record<string,DirectPreference>;
- const directPrefKey=communityUserId&&`pf_community_direct_layout_v1:${communityUserId}`;
- const [directPrefState,setDirectPrefState]=useState<{key:string;data:DirectPrefs}|null>(null);
- const directPrefs=useMemo<DirectPrefs>(()=>{
-  if(!directPrefKey)return {};
-  if(directPrefState?.key===directPrefKey)return directPrefState.data;
-  try {
-   const stored:unknown=JSON.parse(localStorage.getItem(directPrefKey)||"{}");
-   return stored&&typeof stored==="object"&&!Array.isArray(stored)?stored as DirectPrefs:{};
-  } catch { return {}; }
- },[directPrefKey,directPrefState]);
- const [directMenuId,setDirectMenuId]=useState<string>();
- useEffect(()=>{setDirectMenuId(undefined);},[communityUserId,showArchived,filter]);
- const saveDirectPref=(id:string,change:Pick<DirectPreference,"archived">)=>{
-  if(!directPrefKey)return;
-  const next={...directPrefs,[id]:{...directPrefs[id],...change}};
-  if(!next[id].favorite&&!next[id].archived) delete next[id];
-  try {localStorage.setItem(directPrefKey,JSON.stringify(next));}catch{/* Keep the current UI usable if storage is unavailable. */}
-  setDirectPrefState({key:directPrefKey,data:next});setDirectMenuId(undefined);
- };
- const unifiedChats = [
-  ...visible.map(group=>({type:"group" as const, group, stamp:group.stamp??""})),
-  ...directThreads.filter(thread=>showArchived===!!directPrefs[thread.id]?.archived
-   &&(showArchived||(filter!=="groups"&&(filter!=="unread"||thread.unread>0)))
-   && matchesChat(thread.username??"",thread.body))
-   .map(thread=>({type:"direct" as const, thread, stamp:thread.created_at})),
- ].sort((a,b)=>b.stamp.localeCompare(a.stamp));
  const createGroup=async(g:CreatedGroup):Promise<boolean>=>{
   if(!me||!canCreate){toast(t.noPermission);return false}
   let path:string|undefined;
@@ -1317,7 +1242,7 @@ export default function CommunityV2(){
   navigate(location.pathname+location.search+location.hash,{replace:true,state});
  },[access,me?.id,location,navigate]);
 
- const listPull=usePullToRefresh(async()=>{if(me?.id)await Promise.all([loadGroups(me.id,true),loadDiscover(),refreshDirectThreads(true)]);},access==="approved"&&!selected&&!directPeer);
+ const listPull=usePullToRefresh(async()=>{if(me?.id)await Promise.all([loadGroups(me.id,true),loadDiscover()]);},access==="approved"&&!selected);
  const groupPull=usePullToRefresh(async()=>{const s=groupRefreshRef.current;if(s&&s.id===selected?.id&&s.uid===me?.id)await s.refreshAndWait();},access==="approved"&&!!selected&&!info);
  if(sessionCheckFailed&&access==="loading")return <div className="fixed inset-0 grid place-items-center bg-background px-6 text-center">
   <div role="alert" className="space-y-4">
@@ -1543,7 +1468,7 @@ export default function CommunityV2(){
    className={`grid size-9 shrink-0 place-items-center rounded-full bg-secondary ${generalPrayerLive ? "text-emerald-600 dark:text-emerald-400 motion-safe:animate-pulse" : "text-[#D5AD6C]"}`}>
    <Phone className="size-5" aria-hidden="true" />
   </button><button onClick={()=>setPushSheet(true)} aria-label={pushSettingsLabel} className="w-9 h-9 rounded-full bg-secondary text-[#D5AD6C] grid place-items-center"><Bell className="w-5 h-5"/></button>
- <button type="button" onClick={() => {setContactQuery("");setNewConversation(true);}} aria-label={L("New conversation","Nueva conversación","Nova conversa")} className="grid size-10 place-items-center rounded-full text-[#D5AD6C]"><Plus size={20}/></button>
+ {canCreate&&<button type="button" onClick={()=>setCreate(true)} aria-label={L("New group","Nuevo grupo","Novo grupo")} className="grid size-11 place-items-center rounded-full text-[#D5AD6C]"><Plus size={20}/></button>}
  <button type="button" onClick={() => setCommunityMenu(true)} aria-label={t.options} className="grid size-10 place-items-center rounded-full text-[#D5AD6C]"><MoreHorizontal size={20} /></button>
  </div></div></header>
  <div ref={setMinimizedCallHost} className="shrink-0 empty:hidden" />
@@ -1615,22 +1540,7 @@ export default function CommunityV2(){
   </div>
  </div>}
 
- {directListError && <button type="button" className="px-4 py-2 text-sm text-destructive" onClick={()=>void refreshDirectThreads()}>{L("Reload private chats","Recargar chats privados","Recarregar conversas privadas")}</button>}
- {newConversation && <section className="fixed inset-0 z-[105] flex flex-col bg-background text-foreground pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
-  <header className="flex items-center gap-2 border-b border-border p-2"><button type="button" onClick={()=>setNewConversation(false)} className="grid size-11 place-items-center rounded-full bg-secondary" aria-label={t.back}><ArrowLeft size={20}/></button><h2 className="font-semibold">{L("New conversation","Nueva conversación","Nova conversa")}</h2></header>
-  <div className="space-y-3 px-4 pt-4">
-   {canCreate&&<button type="button" className="flex min-h-12 w-full items-center gap-3 rounded-2xl bg-secondary px-3 text-left font-medium" onClick={()=>{setNewConversation(false);setCreate(true);}}><Users size={18}/>{L("New group","Nuevo grupo","Novo grupo")}</button>}
-   <label className="flex min-h-12 items-center gap-2 rounded-2xl bg-secondary px-3"><Search size={18}/><input autoFocus value={contactQuery} onChange={e=>setContactQuery(e.target.value)} className="min-w-0 flex-1 bg-transparent outline-none" placeholder={L("Name, username or phone","Nombre, usuario o teléfono","Nome, usuário ou telefone")}/></label>
-  </div>
-  <div className="flex-1 overflow-y-auto px-4 pt-2">
-   {contactsLoading&&<p className="py-4 text-sm text-muted-foreground">{t.loading}</p>}
-   {contactsFailed&&<p role="alert" className="py-4 text-sm text-destructive">{L("Search unavailable","Búsqueda no disponible","Busca indisponível")}</p>}
-   {!contactsLoading&&!contactsFailed&&contactQuery.trim().length>=2&&!contacts.length&&<p className="py-4 text-sm text-muted-foreground">{L("No matching contacts","No se encontraron contactos","Nenhum contato encontrado")}</p>}
-   {contacts.map(contact=><button key={contact.id} type="button" onClick={()=>{setDirectPeer({id:contact.id,name:contact.username||t.member});setNewConversation(false);}} className="flex min-h-14 w-full items-center gap-3 border-b border-border text-left"><span className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-full bg-secondary">{contact.avatar_url?<img src={contact.avatar_url} alt="" className="size-full object-cover"/>:(contact.username||t.member).slice(0,1).toUpperCase()}</span><span className="truncate">{contact.username||t.member}</span></button>)}
-  </div>
- </section>}
- {directPeer&&me?.id&&<DirectMessages key={directPeer.id} inline otherId={directPeer.id} name={directPeer.name||t.member} userId={me.id} language={lang} onClose={()=>{setDirectPeer(undefined);void refreshDirectThreads();}}/>}
- {safety && <SafetyRulesModal lang={lang} onClose={() => setSafety(false)} />}
+
 <Dialog open={discoverOpen} onOpenChange={setDiscoverOpen}>
   <DialogContent className="max-h-[80dvh] w-[calc(100%-2rem)] max-w-md overflow-y-auto rounded-2xl">
     <DialogTitle>{L("Explore community groups","Explorar grupos de la comunidad","Explorar grupos da comunidade")}</DialogTitle>
@@ -1641,18 +1551,10 @@ export default function CommunityV2(){
 <div className="shrink-0 px-4 pt-3 pb-2">
  <div className="flex min-h-11 items-center gap-2 rounded-2xl border border-border bg-secondary px-3"><Search aria-hidden="true" className="size-5 shrink-0 text-muted-foreground"/><input type="search" value={q} onChange={e=>setQ(e.target.value)} aria-label={L("Search chats","Buscar chats","Buscar conversas")} placeholder={t.search} className="min-w-0 flex-1 bg-transparent outline-none [&::-webkit-search-cancel-button]:hidden"/>{q&&<button type="button" aria-label={L("Clear search","Borrar búsqueda","Limpar busca")} onClick={()=>setQ("")} className="grid size-10 shrink-0 place-items-center rounded-full hover:bg-accent"><X className="size-4"/></button>}</div>
  {showArchived?<button type="button" onClick={()=>setShowArchived(false)} className="mt-1 flex min-h-11 items-center gap-2 text-sm font-medium"><ArrowLeft className="size-4"/>{activeLabel}</button>:<div className="mt-2 flex gap-2 overflow-x-auto pb-1" role="group" aria-label={L("Chat filters","Filtros de chat","Filtros de conversa")}>
- {([["all",L("All","Todos","Todas")],["unread",L("Unread","No leídos","Não lidas")],["groups",L("Groups","Grupos","Grupos")]] as const).map(([key,label])=><button key={key} type="button" aria-pressed={filter===key} onClick={()=>setFilter(key)} className={`min-h-11 shrink-0 whitespace-nowrap rounded-full border px-3 text-sm font-medium ${filter===key?"border-[#D5AD6C]/50 bg-[#5C061F] text-[#FFE6B2]":"border-border bg-secondary text-foreground"}`}>{label}</button>)}
+ {([["all",L("All","Todos","Todas")],["unread",L("Unread","No leídos","Não lidas")]] as const).map(([key,label])=><button key={key} type="button" aria-pressed={filter===key} onClick={()=>setFilter(key)} className={`min-h-11 shrink-0 whitespace-nowrap rounded-full border px-3 text-sm font-medium ${filter===key?"border-[#D5AD6C]/50 bg-[#5C061F] text-[#FFE6B2]":"border-border bg-secondary text-foreground"}`}>{label}</button>)}
  </div>}
  {!showArchived&&<button type="button" onClick={()=>setShowArchived(true)} className="flex min-h-11 w-full items-center gap-2 px-1 text-sm text-muted-foreground"><FileText className="size-4"/>{archivedLabel}<ChevronRight className="ml-auto size-4"/></button>}
- </div><div {...listPull.bind} className="relative flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 pb-8">{(listPull.pull>0||listPull.refreshing)&&<div className="pointer-events-none absolute inset-x-0 top-0 z-10 list-none"><PullRefreshIndicator refreshing={listPull.refreshing} pull={listPull.pull} /></div>}{(listLoading||directListLoading)&&unifiedChats.length===0?<div className="py-20 text-center text-muted-foreground text-sm">{t.loading}</div>:(listError||directListError)&&unifiedChats.length===0?<div className="py-20 text-center px-8"><p className="text-sm text-muted-foreground">{t.loadError}</p><button onClick={()=>{if(me)void Promise.all([loadGroups(me.id,true),refreshDirectThreads(true)])}} className="mt-4 h-11 px-6 rounded-2xl bg-[#5C061F] text-[#FFE6B2] font-black">{t.retry}</button></div>:unifiedChats.length===0?<div className="py-20 text-center px-8"><div className="w-16 h-16 rounded-full bg-[#5C061F]/30 text-[#E5BB70] grid place-items-center mx-auto mb-4"><Users className="w-7 h-7"/></div><h2 className="font-bold text-lg">{q.trim()?t.noResults:showArchived?L("No archived chats","No hay chats archivados","Nenhuma conversa arquivada"):filter!=="all"?L("No chats in this filter","No hay chats en este filtro","Nenhuma conversa neste filtro"):t.empty}</h2>{!q.trim()&&!showArchived&&filter==="all"&&!canCreate&&<p className="text-sm text-muted-foreground mt-2">{t.onlyAdminsCreate}</p>}</div>:unifiedChats.map(chat=>chat.type==="direct"?<div key={`direct:${chat.thread.id}`} className="border-b border-border"><div className="flex items-center gap-1"><button type="button"
- onClick={()=>setDirectPeer({id:chat.thread.id,name:chat.thread.username||t.member})}
- className="flex min-h-[76px] min-w-0 flex-1 items-center gap-3 rounded-lg px-2 text-left active:bg-accent">
- <span className="grid size-14 shrink-0 place-items-center overflow-hidden rounded-full bg-primary text-primary-foreground">{chat.thread.avatar_url?<img src={chat.thread.avatar_url} alt="" className="size-full object-cover"/>:(chat.thread.username||t.member).slice(0,1).toUpperCase()}</span>
- <span className="min-w-0 flex-1"><strong className="flex items-center gap-1"><span className="truncate">{chat.thread.username||t.member}</span></strong><span className="block truncate text-sm text-muted-foreground">{chat.thread.body}</span></span>
- <span className="text-xs text-muted-foreground">{new Date(chat.thread.created_at).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})}{chat.thread.unread>0&&<span className="ml-auto mt-1 grid size-5 place-items-center rounded-full bg-primary text-primary-foreground">{chat.thread.unread}</span>}</span>
- </button><button type="button" aria-expanded={directMenuId===chat.thread.id} aria-label={L("Chat options","Opciones del chat","Opções da conversa")} onClick={()=>setDirectMenuId(v=>v===chat.thread.id?undefined:chat.thread.id)} className="grid size-11 shrink-0 place-items-center rounded-full hover:bg-accent"><MoreHorizontal className="size-5"/></button></div>
- {directMenuId===chat.thread.id&&<div className="flex flex-wrap gap-2 px-2 pb-3"><button type="button" className="min-h-11 rounded-xl border border-border px-3 text-sm" onClick={()=>saveDirectPref(chat.thread.id,{archived:!showArchived})}>{showArchived?unarchiveLabel:L("Archive","Archivar","Arquivar")}</button></div>}
- </div>:((g)=><div key={g.id} className="flex items-center gap-1 border-b border-border">
+ </div><div {...listPull.bind} className="relative flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 pb-8">{(listPull.pull>0||listPull.refreshing)&&<div className="pointer-events-none absolute inset-x-0 top-0 z-10 list-none"><PullRefreshIndicator refreshing={listPull.refreshing} pull={listPull.pull} /></div>}{(listLoading)&&visible.length===0?<div className="py-20 text-center text-muted-foreground text-sm">{t.loading}</div>:(listError)&&visible.length===0?<div className="py-20 text-center px-8"><p className="text-sm text-muted-foreground">{t.loadError}</p><button onClick={()=>{if(me)void loadGroups(me.id,true)}} className="mt-4 h-11 px-6 rounded-2xl bg-[#5C061F] text-[#FFE6B2] font-black">{t.retry}</button></div>:visible.length===0?<div className="py-20 text-center px-8"><div className="w-16 h-16 rounded-full bg-[#5C061F]/30 text-[#E5BB70] grid place-items-center mx-auto mb-4"><Users className="w-7 h-7"/></div><h2 className="font-bold text-lg">{q.trim()?t.noResults:showArchived?L("No archived chats","No hay chats archivados","Nenhuma conversa arquivada"):filter!=="all"?L("No chats in this filter","No hay chats en este filtro","Nenhuma conversa neste filtro"):t.empty}</h2>{!q.trim()&&!showArchived&&filter==="all"&&!canCreate&&<p className="text-sm text-muted-foreground mt-2">{t.onlyAdminsCreate}</p>}</div>:visible.map((g)=><div key={g.id} className="flex items-center gap-1 border-b border-border">
  <button type="button" onClick={()=>setSelected(g)} className="min-w-0 flex-1 min-h-[76px] text-left flex items-center gap-3 px-2 py-3 active:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D5AD6C] rounded-lg">{g.avatar?<img src={g.avatar} alt="" className="w-14 h-14 shrink-0 rounded-full object-cover border border-[#D5AD6C]/20"/>:<span className="w-14 h-14 shrink-0 rounded-full border border-[#E5BB70]/45 bg-[#5C061F] grid place-items-center"><img src={brandLogo} alt="" className="h-full w-full rounded-full object-cover" /></span>}<div className="min-w-0 flex-1"><div className="flex justify-between items-baseline gap-2"><div className="font-bold text-[16px] truncate flex items-center gap-1"><span className="truncate">{g.name}</span></div><span className={`shrink-0 text-[11px] tabular-nums ${g.unread>0?"text-[#D5AD6C] font-semibold":"text-muted-foreground"}`}>{g.lastTime}</span></div><div className="flex justify-between items-center gap-2"><div className={`min-w-0 flex-1 text-[13px] truncate mt-1 ${g.unread>0?"text-foreground font-medium":"text-muted-foreground"}`}>{groupSubtitle(g)}</div><div className="flex items-center gap-1 shrink-0">{g.muted&&<BellOff className="w-3.5 h-3.5 text-muted-foreground"/>}{g.unread>0&&<span className="min-w-5 h-5 px-1.5 rounded-full bg-[#5C061F] border border-[#D5AD6C]/40 text-[#FFE3AE] text-[11px] font-bold grid place-items-center shrink-0">{g.unread}</span>}</div></div>
   {(groupPrayerActivity[g.id]?.length ?? 0) > 0 && <span className="mt-1 block truncate text-xs font-medium text-foreground">
    {L("Prayer live", "Oración en vivo", "Oração ao vivo")} · {participantCount(groupPrayerActivity[g.id].length)}
@@ -1665,5 +1567,5 @@ export default function CommunityV2(){
     setSelected(g);
     openCall({groupId:g.id,name:g.name,userId:me.id,userName:me.name||t.member,userAvatar:me.avatar,language:lang,notifyOnStart:false});
    }}>{connectedRoomId === g.id ? L("Return", "Volver", "Voltar") : L("Join", "Unirse", "Entrar")}</button>}
- </div>)(chat.group))}</div>{noAccessGroup&&<div className="fixed inset-0 z-[130] bg-black/80 grid place-items-center px-8" onClick={()=>setNoAccessGroup(null)}><div onClick={e=>e.stopPropagation()} className="w-full max-w-sm rounded-3xl bg-card border border-border p-6 text-center">{noAccessGroup.avatar?<img src={noAccessGroup.avatar} alt="" className="w-16 h-16 rounded-full object-cover mx-auto"/>:<span className="w-16 h-16 rounded-full bg-[#5C061F] border border-[#E5BB70]/45 mx-auto grid place-items-center"><img src={brandLogo} alt="" className="h-full w-full rounded-full object-cover" /></span>}<b className="block mt-4 text-lg">{noAccessGroup.name}</b><p className="mt-1 text-xs text-muted-foreground">{noAccessGroup.memberCount} {noAccessGroup.memberCount===1?t.member:t.members}</p><b className="block mt-4 text-[#E5BB70] text-sm">{t.noAccessTitle}</b><p className="mt-2 text-sm text-muted-foreground">{t.noAccessBody}</p><button onClick={()=>setNoAccessGroup(null)} className="mt-6 w-full h-12 rounded-2xl bg-secondary">{t.back}</button></div></div>}{pushSheet&&<div className="fixed inset-0 z-[140] bg-black/80 flex items-end" onClick={()=>setPushSheet(false)}><div onClick={e=>e.stopPropagation()} className="w-full rounded-t-3xl bg-card border-t border-border p-5 pb-[max(20px,env(safe-area-inset-bottom))]"><div className="flex justify-between items-center mb-3"><b>{pushSettingsLabel}</b><button onClick={()=>setPushSheet(false)} aria-label={t.cancel}><X/></button></div><PushToggle lang={lang}/></div></div>}{canCreate&&<CreateGroupModal open={create} onClose={()=>setCreate(false)} onCreate={createGroup} language={lang}/>}</div></div>;
+ </div>)}</div>{noAccessGroup&&<div className="fixed inset-0 z-[130] bg-black/80 grid place-items-center px-8" onClick={()=>setNoAccessGroup(null)}><div onClick={e=>e.stopPropagation()} className="w-full max-w-sm rounded-3xl bg-card border border-border p-6 text-center">{noAccessGroup.avatar?<img src={noAccessGroup.avatar} alt="" className="w-16 h-16 rounded-full object-cover mx-auto"/>:<span className="w-16 h-16 rounded-full bg-[#5C061F] border border-[#E5BB70]/45 mx-auto grid place-items-center"><img src={brandLogo} alt="" className="h-full w-full rounded-full object-cover" /></span>}<b className="block mt-4 text-lg">{noAccessGroup.name}</b><p className="mt-1 text-xs text-muted-foreground">{noAccessGroup.memberCount} {noAccessGroup.memberCount===1?t.member:t.members}</p><b className="block mt-4 text-[#E5BB70] text-sm">{t.noAccessTitle}</b><p className="mt-2 text-sm text-muted-foreground">{t.noAccessBody}</p><button onClick={()=>setNoAccessGroup(null)} className="mt-6 w-full h-12 rounded-2xl bg-secondary">{t.back}</button></div></div>}{pushSheet&&<div className="fixed inset-0 z-[140] bg-black/80 flex items-end" onClick={()=>setPushSheet(false)}><div onClick={e=>e.stopPropagation()} className="w-full rounded-t-3xl bg-card border-t border-border p-5 pb-[max(20px,env(safe-area-inset-bottom))]"><div className="flex justify-between items-center mb-3"><b>{pushSettingsLabel}</b><button onClick={()=>setPushSheet(false)} aria-label={t.cancel}><X/></button></div><PushToggle lang={lang}/></div></div>}{canCreate&&<CreateGroupModal open={create} onClose={()=>setCreate(false)} onCreate={createGroup} language={lang}/>}</div></div>;
 }

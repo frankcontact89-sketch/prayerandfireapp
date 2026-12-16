@@ -156,7 +156,7 @@ const validId = (x: unknown): x is string => typeof x === "string" &&
   /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(x);
 
 type GroupPushOpen = { groupId: string; messageId?: string; call?: boolean };
-type PushOpen = GroupPushOpen | { directPeer: string };
+type PushOpen = GroupPushOpen;
 let pendingOpen: { owner: string; target: PushOpen } | null = null;
 const seenTaps = new Set<string>();
 const seenDelivery = new Set<string>();
@@ -175,6 +175,7 @@ async function handleNativeNotification(notification: { id?: unknown; data?: unk
   const { id, data } = notification;
   if (typeof id !== "string" || !id || id.length > 256 || !data || typeof data !== "object") return;
   const payload = data as Record<string, unknown>;
+  if (payload.kind === "direct_message") return; // Existing private notifications never open Community.
   const owner = payload.recipient_id;
   // Legacy payloads have no recipient proof, so may not open or acknowledge a conversation.
   if (!validId(owner) || !pushPreferred() || !localStorage.getItem(installTokenKey(owner))) return;
@@ -184,21 +185,14 @@ async function handleNativeNotification(notification: { id?: unknown; data?: unk
   const rawGroup = payload.group_id ?? payload.groupId;
   const rawMessage = payload.message_id ?? payload.messageId;
   const messageId = validId(rawMessage) ? rawMessage : undefined;
-  const peer = payload.direct_peer_id;
   const call = payload.kind === "call";
-  let target: PushOpen;
-  if (payload.kind === "direct_message") {
-    if (!validId(peer) || peer === owner) return;
-    target = { directPeer: peer };
-  } else {
-    if (!validId(rawGroup) && !(call && rawGroup === "community-general")) return;
-    target = { groupId: rawGroup, messageId, ...(call ? { call } : {}) };
-  }
+  if (!validId(rawGroup) && !(call && rawGroup === "community-general")) return;
+  const target: PushOpen = { groupId: rawGroup, messageId, ...(call ? { call } : {}) };
   if (messageId && rememberOnce(seenDelivery, owner + ":" + messageId)) void ackDelivered([messageId]);
   if (!tap || !openCommunity || !rememberOnce(seenTaps, owner + ":" + id)) return;
   pendingOpen = { owner, target };
   openCommunity();
-  window.dispatchEvent(new Event("directPeer" in target ? "pf-push-direct" : "pf-push-open"));
+  window.dispatchEvent(new Event("pf-push-open"));
 }
 
 async function installListeners() {
@@ -339,24 +333,13 @@ export async function resumePush() {
 }
 
 /** A native intent is consumed in memory by its approved account only. */
-function takeOpen(owner: string, direct: boolean): PushOpen | null {
+export function takePushOpen(owner: string): GroupPushOpen | null {
   const pending = pendingOpen;
   if (!pending) return null;
   if (pending.owner !== owner) {
     pendingOpen = null;
     return null;
   }
-  if (("directPeer" in pending.target) !== direct) return null;
   pendingOpen = null;
   return pending.target;
-}
-
-export function takePushOpen(owner: string): GroupPushOpen | null {
-  const target = takeOpen(owner, false);
-  return target && "groupId" in target ? target : null;
-}
-
-export function takeDirectPushOpen(owner: string): string | null {
-  const target = takeOpen(owner, true);
-  return target && "directPeer" in target ? target.directPeer : null;
 }
