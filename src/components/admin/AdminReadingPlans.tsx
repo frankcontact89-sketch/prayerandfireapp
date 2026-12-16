@@ -1,19 +1,25 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
+import { useAppLanguage } from "@/lib/app-language";
+import { L } from "../content/lang";
 import { CalendarDays, Plus, Trash2, Save, Eye, EyeOff, ChevronDown, ChevronRight } from "lucide-react";
 
 const LANGS = ["en", "es", "pt"] as const;
 
 export function AdminReadingPlans() {
+  const { language } = useAppLanguage();
+  const t = (en: string, es: string, pt: string) => L(language, en, es, pt);
   const [plans, setPlans] = useState<any[]>([]);
   const [daysByPlan, setDaysByPlan] = useState<Record<string, any[]>>({});
   const [openPlan, setOpenPlan] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, any>>({});
   const [loading, setLoading] = useState(true);
+  const deleting = useRef(false);
+  const [deletingPlan, setDeletingPlan] = useState(false);
   const { toast } = useToast();
 
   const fetchAll = async () => {
@@ -62,10 +68,38 @@ export function AdminReadingPlans() {
   };
 
   const removePlan = async (row: any) => {
-    if (!confirm("Delete plan and all its days?")) return;
-    await supabase.from("reading_plan_days").delete().eq("plan_id", row.id);
-    await supabase.from("reading_plans").delete().eq("id", row.id);
-    fetchAll();
+    if (deleting.current || !confirm(t(
+      "Delete this reading plan, its days and all progress recorded for it?",
+      "¿Eliminar este plan de lectura, todos sus días y su progreso registrado?",
+      "Excluir este plano de leitura, todos os seus dias e o progresso registrado?",
+    ))) return;
+    deleting.current = true;
+    setDeletingPlan(true);
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10000);
+    try {
+      // The existing ON DELETE CASCADE handles days and progress in the same transaction.
+      const { data, error } = await supabase.from("reading_plans").delete().eq("id", row.id).select("id").abortSignal(controller.signal).maybeSingle();
+      if (error || data?.id !== row.id) throw new Error("plan_deletion_not_confirmed");
+      setPlans(previous => previous.filter(plan => plan.id !== row.id));
+      setOpenPlan(current => current === row.id ? null : current);
+      setDaysByPlan(previous => {
+        const updated = { ...previous };
+        delete updated[row.id];
+        return updated;
+      });
+      toast({ title: t("Reading plan deleted", "Plan de lectura eliminado", "Plano de leitura excluído") });
+    } catch {
+      toast({
+        title: t("Reading plan deletion not confirmed", "No se pudo confirmar la eliminación del plan", "Não foi possível confirmar a exclusão do plano"),
+        description: t("Refresh the list before trying again.", "Actualiza la lista antes de volver a intentarlo.", "Atualize a lista antes de tentar novamente."),
+        variant: "destructive",
+      });
+    } finally {
+      clearTimeout(timeout);
+      deleting.current = false;
+      setDeletingPlan(false);
+    }
   };
 
   const addDay = async (plan: any) => {
@@ -127,7 +161,7 @@ export function AdminReadingPlans() {
                 <Button size="sm" onClick={() => savePlan(row)} disabled={!drafts[row.id]}>
                   <Save className="w-4 h-4 mr-1" />Save
                 </Button>
-                <Button size="sm" variant="destructive" onClick={() => removePlan(row)}>
+                <Button size="sm" variant="destructive" aria-label={t("Delete reading plan", "Eliminar plan de lectura", "Excluir plano de leitura")} disabled={deletingPlan} onClick={() => removePlan(row)}>
                   <Trash2 className="w-4 h-4" />
                 </Button>
               </div>
