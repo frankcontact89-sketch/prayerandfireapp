@@ -21,7 +21,11 @@ interface Props {
   language: string;
 }
 
-export function ContentActions({ itemType, itemId, language }: Props) {
+export function ContentActions(props: Props) {
+  return <NoteEditor key={`${props.itemType}:${props.itemId}`} {...props} />;
+}
+
+function NoteEditor({ itemType, itemId, language }: Props) {
   const [userId, setUserId] = useState<string | null>(null);
   const [noteOpen, setNoteOpen] = useState(false);
   const [noteContent, setNoteContent] = useState("");
@@ -30,9 +34,11 @@ export function ContentActions({ itemType, itemId, language }: Props) {
   const { toast } = useToast();
 
   useEffect(() => {
+    const controller = new AbortController();
     (async () => {
       const { data } = await supabase.auth.getUser();
       const uid = data.user?.id || null;
+      if (controller.signal.aborted) return;
       setUserId(uid);
       if (!uid) return;
       const { data: note } = await supabase
@@ -41,12 +47,13 @@ export function ContentActions({ itemType, itemId, language }: Props) {
         .eq("user_id", uid)
         .eq("item_type", itemType)
         .eq("item_id", itemId)
-        .maybeSingle();
-      if (note) {
+        .abortSignal(controller.signal).maybeSingle();
+      if (!controller.signal.aborted && note) {
         setNoteId(note.id);
         setNoteContent(note.content || "");
       }
     })();
+    return () => controller.abort();
   }, [itemType, itemId]);
 
   const requireAuth = () => {
@@ -66,36 +73,27 @@ export function ContentActions({ itemType, itemId, language }: Props) {
   };
 
   const saveNote = async () => {
-    if (!requireAuth()) return;
+    if (!requireAuth() || saving) return;
     setSaving(true);
     try {
-      if (noteId) {
-        await supabase
-          .from("user_notes")
-          .update({ content: noteContent })
-          .eq("id", noteId);
-      } else {
-        const { data, error } = await supabase
-          .from("user_notes")
-          .insert({
-            user_id: userId!,
-            item_type: itemType,
-            item_id: itemId,
-            content: noteContent,
-          })
-          .select("id")
-          .maybeSingle();
-        if (error) throw error;
-        if (data?.id) setNoteId(data.id);
-      }
+      const {data:{user},error:authError} = await supabase.auth.getUser();
+      if (authError || user?.id !== userId) throw new Error("note_account_changed");
+      const result = noteId
+        ? await supabase.from("user_notes").update({content: noteContent})
+          .eq("id", noteId).eq("user_id", userId!).eq("item_type", itemType).eq("item_id", itemId)
+          .select("id").maybeSingle()
+        : await supabase.from("user_notes").insert({
+          user_id: userId!, item_type: itemType, item_id: itemId, content: noteContent,
+        }).select("id").maybeSingle();
+      if (result.error || !result.data?.id) throw new Error("note_not_saved");
+      setNoteId(result.data.id);
       toast({
         title: L(language, "Note saved", "Nota guardada", "Nota salva"),
       });
       setNoteOpen(false);
-    } catch (e: any) {
+    } catch {
       toast({
-        title: "Error",
-        description: e.message,
+        title: L(language, "Could not save the note. Try again.", "No se pudo guardar la nota. Intenta de nuevo.", "Não foi possível salvar a nota. Tente novamente."),
         variant: "destructive",
       });
     } finally {
@@ -159,7 +157,7 @@ export function ContentActions({ itemType, itemId, language }: Props) {
             <button
               onClick={saveNote}
               disabled={saving}
-              className="rounded-lg bg-[#5C061F] text-black font-bold px-4 py-2 text-sm flex items-center gap-1 disabled:opacity-60"
+              className="min-h-11 rounded-lg bg-[#5C061F] text-[#FFE6BF] font-bold px-4 py-2 text-sm flex items-center gap-1 disabled:opacity-60"
             >
               <Save className="w-4 h-4" />
               {L(language, "Save note", "Guardar nota", "Salvar nota")}

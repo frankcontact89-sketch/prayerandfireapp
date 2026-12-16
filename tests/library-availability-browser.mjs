@@ -9,6 +9,7 @@ assert.equal(new URL(base).hostname, "127.0.0.1");
 test("Academy and articles stay available while optional counts stall; article failure can recover", async () => {
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM_PATH || "/usr/bin/chromium",args:["--no-sandbox"]});
   let finishCounts;
+  const noteId="80000000-0000-4000-8000-000000000003";
   const counts = new Promise(resolve => { finishCounts=resolve; });
   try {
     const page=await browser.newPage({viewport:{width:320,height:700},serviceWorkers:"block"});
@@ -23,12 +24,14 @@ test("Academy and articles stay available while optional counts stall; article f
     },session);
     await page.routeWebSocket("**/*", socket=>socket.close());
     let reads=0;
+    let noteAttempts=0;
+    let savedNote="Nota anterior";
     let openedAtLeastOnce=false;
     await page.route("**/*",async route=>{
       const req=route.request(), url=new URL(req.url()), method=req.method();
       if(url.origin===base)return route.continue();
       if(url.hostname!=="fixture.invalid")return route.abort();
-      const header={"access-control-allow-origin":"*","access-control-allow-headers":"*","access-control-allow-methods":"GET,HEAD,OPTIONS"};
+      const header={"access-control-allow-origin":"*","access-control-allow-headers":"*","access-control-allow-methods":"GET,HEAD,PATCH,OPTIONS"};
       if(method==="OPTIONS")return route.fulfill({status:204,headers:header});
       const name=url.pathname.split("/").pop();
       if(["greek_words","solas"].includes(name)&&method==="HEAD"){
@@ -45,6 +48,16 @@ test("Academy and articles stay available while optional counts stall; article f
         openedAtLeastOnce=true;
         return route.fulfill({status:200,headers:header,json:[article]});
       }
+      if(name==="user_notes"){
+        if(method==="PATCH"){
+          noteAttempts++;
+          if(noteAttempts===1)return route.fulfill({status:403,headers:header,json:{code:"42501",message:"Synthetic permission failure"}});
+          assert.deepEqual(Object.fromEntries(url.searchParams),{id:"eq."+noteId,user_id:"eq."+user.id,item_type:"eq.article",item_id:"eq."+article.id,select:"id"});
+          savedNote=req.postDataJSON().content;
+          return route.fulfill({status:200,headers:header,json:{id:noteId}});
+        }
+        if(method==="GET")return route.fulfill({status:200,headers:header,json:{id:noteId,content:savedNote}});
+      }
       const value=name==="user"?user:name==="profiles"?[{id:user.id,username:"Perfil de demostración"}]:[];
       return route.fulfill({status:200,headers:header,...(method==="HEAD"?{}:{json:req.headers().accept?.includes("vnd.pgrst.object")&&Array.isArray(value)?value[0]??null:value})});
     });
@@ -57,6 +70,17 @@ test("Academy and articles stay available while optional counts stall; article f
     await page.getByRole("button",{name:"Intentar de nuevo",exact:true}).click();
     await page.getByText("Texto de demostración.").waitFor({timeout:6000});
     assert.equal(reads,2);
+    await page.getByRole("button",{name:"Editar nota",exact:true}).click({timeout:6000});
+    const note=page.getByRole("dialog");
+    const editor=note.getByRole("textbox");
+    await editor.fill("Borrador para conservar");
+    await note.getByRole("button",{name:"Guardar nota",exact:true}).click();
+    await page.getByText("No se pudo guardar la nota. Intenta de nuevo.",{exact:true}).waitFor({timeout:3000});
+    assert.equal(await editor.inputValue(),"Borrador para conservar");
+    assert.equal(savedNote,"Nota anterior");
+    await note.getByRole("button",{name:"Guardar nota",exact:true}).click();
+    await note.waitFor({state:"hidden",timeout:6000});
+    assert.equal(savedNote,"Borrador para conservar");
     assert.equal(await page.locator("html").getAttribute("lang"),"es");
   } finally {
     finishCounts();

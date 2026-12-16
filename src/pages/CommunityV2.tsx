@@ -154,7 +154,7 @@ export default function CommunityV2(){
  const [livePrayerProfiles, setLivePrayerProfiles] = useState<{ id: string; avatar_url: string | null; username: string | null }[]>([]);
  const [groupPrayerActivity, setGroupPrayerActivity] = useState<Record<string, PreviewParticipant[]>>({});
  const [liveRooms, setLiveRooms] = useState<Record<string, number>>({});
- const[groups,setGroups]=useState<Group[]>([]),[selected,setSelected]=useState<Group|null>(null),[msgs,setMsgs]=useState<Msg[]>([]),[senders,setSenders]=useState<Record<string,Sender>>({}),[q,setQ]=useState(""),[filter,setFilter]=useState<"all"|"unread"|"favorites"|"groups">("all"),[create,setCreate]=useState(false),[info,setInfo]=useState(false),[draft,setDraft]=useState(""),[rec,setRec]=useState(false),[edit,setEdit]=useState(false),[name,setName]=useState(""),[desc,setDesc]=useState(""),[confirmDel,setConfirmDel]=useState<Msg|null>(null),[menu,setMenu]=useState<Msg|null>(null),[replyTo,setReplyTo]=useState<Msg|null>(null),[reactions,setReactions]=useState<Record<string,Rx[]>>({}),[reactBar,setReactBar]=useState<Msg|null>(null),[emojiPicker,setEmojiPicker]=useState<Msg|null>(null),[rxDetail,setRxDetail]=useState<Msg|null>(null),[starredIds,setStarredIds]=useState<Set<string>>(new Set()),[flash,setFlash]=useState("");
+ const[groups,setGroups]=useState<Group[]>([]),[selected,setSelected]=useState<Group|null>(null),[msgs,setMsgs]=useState<Msg[]>([]),[senders,setSenders]=useState<Record<string,Sender>>({}),[q,setQ]=useState(""),[filter,setFilter]=useState<"all"|"unread"|"favorites"|"groups">("all"),[create,setCreate]=useState(false),[info,setInfo]=useState(false),[rec,setRec]=useState(false),[edit,setEdit]=useState(false),[name,setName]=useState(""),[desc,setDesc]=useState(""),[confirmDel,setConfirmDel]=useState<Msg|null>(null),[menu,setMenu]=useState<Msg|null>(null),[replyTo,setReplyTo]=useState<Msg|null>(null),[reactions,setReactions]=useState<Record<string,Rx[]>>({}),[reactBar,setReactBar]=useState<Msg|null>(null),[emojiPicker,setEmojiPicker]=useState<Msg|null>(null),[rxDetail,setRxDetail]=useState<Msg|null>(null),[starredIds,setStarredIds]=useState<Set<string>>(new Set()),[flash,setFlash]=useState("");
  const[chatSearch,setChatSearch]=useState(false),[csq,setCsq]=useState(""),[mediaOpen,setMediaOpen]=useState(false),[imageViewer,setImageViewer]=useState<{url:string;title?:string}|null>(null),[readCounts,setReadCounts]=useState<Record<string,number>>({}),[deliveredCounts,setDeliveredCounts]=useState<Record<string,number>>({});
  const[pushSheet,setPushSheet]=useState(false);
  const[sending,setSending]=useState(false);
@@ -171,6 +171,23 @@ export default function CommunityV2(){
  const [pendingDeepLink, setPendingDeepLink] = useState<{groupId:string;messageId?:string;call?:boolean;owner?:string}|null>(null);
 
  const inboxUid=useRef<string|null>(null);
+ // Composer text is local memory, scoped to exactly one account and group.
+ const[groupDrafts,setGroupDrafts]=useState<Record<string,string>>({});
+ const draftOwner:string|undefined=me?.id;
+ const draftKey=draftOwner&&selected?.id?`${draftOwner}:${selected.id}`:null;
+ const draft=draftKey?groupDrafts[draftKey]??"":"";
+ const setDraft=(next:React.SetStateAction<string>)=>{
+  if(!draftKey||inboxUid.current!==draftOwner)return;
+  setGroupDrafts(previous=>{
+   if(inboxUid.current!==draftOwner)return previous;
+   const value=typeof next==="function"?next(previous[draftKey]??""):next;
+   if((previous[draftKey]??"")===value)return previous;
+   const updated={...previous};
+   if(value)updated[draftKey]=value;else delete updated[draftKey];
+   return updated;
+  });
+ };
+
  const groupFetchSeq=useRef(0),directFetchSeq=useRef(0);
  const[listLoading,setListLoading]=useState(true),[listError,setListError]=useState(false);
  const[discoverList,setDiscoverList]=useState<DiscoverGroup[]>([]),[discoverLoading,setDiscoverLoading]=useState(false),[noAccessGroup,setNoAccessGroup]=useState<DiscoverGroup|null>(null),[confirmDelGroup,setConfirmDelGroup]=useState(false),[confirmLeave,setConfirmLeave]=useState(false),[showArchived,setShowArchived]=useState(false);
@@ -472,6 +489,7 @@ export default function CommunityV2(){
    const uid=session?.user.id;
    if(event!=="SIGNED_OUT"&&!(uid&&uid!==inboxUid.current&&(inboxUid.current||event==="SIGNED_IN")))return;
    authEpoch+=1;inboxUid.current=null;inboxCache=null;groupMemory.current.clear();
+   setGroupDrafts({});
    groupFetchSeq.current+=1;directFetchSeq.current+=1;messageLoadSeq.current+=1;
    setMe(null);setGroups([]);setDirectThreads([]);setSelected(null);setDirectPeer(undefined);setMsgs([]);
    setFreshMembership(null);setPendingDeepLink(null);
@@ -498,6 +516,10 @@ export default function CommunityV2(){
   chatMedia.current=null;
   setRec(false);
   setChatSearch(false);setCsq("");
+  // Reply and message overlays must never refer to a message from another group.
+  setReplyTo(null);setMentionQuery(null);setMenu(null);setConfirmDel(null);
+  setReactBar(null);setEmojiPicker(null);setRxDetail(null);setMessageInfo(null);
+
   messageLoadSeq.current+=1;
   reactionRequestSeq.current+=1;
   const seed=selected&&me&&inboxUid.current===me.id?groupMemory.current.read(me.id,selected.id):undefined;
@@ -733,10 +755,10 @@ export default function CommunityV2(){
     toast(/CONTENT_BLOCKED/.test(error?.message||"")?t.contentBlocked:(error?.message||actionFailedLabel));
     return;
    }
-   // Users can switch chats while the insert is in flight. Only clear the
-   // composer if the originating conversation is still selected.
+   // The draft setter is bound to the original account/group, even when another
+   // group is now visible. Never clear text edited since this send began.
+   setDraft(current=>current.trim()===body?"":current);
    if(selectedGroupIdRef.current===sentGroupId&&inboxUid.current===me.id){
-    setDraft(current=>current.trim()===body?"":current);
     setReplyTo(current=>current?.id===originalReply?.id?null:current);
    }
    refreshAfterWrite(sentGroupId,me.id);

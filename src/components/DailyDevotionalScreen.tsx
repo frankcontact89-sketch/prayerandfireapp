@@ -5,6 +5,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { L, pick, pickArr } from "./content/lang";
 import { MarkdownView } from "./content/MarkdownView";
 import { ContentActions } from "./content/ContentActions";
+import { localCalendarDay } from "@/lib/calendar-day";
 import { localizeBibleRefs } from "@/lib/localize-bible-refs";
 
 interface Props {
@@ -16,29 +17,33 @@ export function DailyDevotionalScreen({ onBack, language }: Props) {
   const [row, setRow] = useState<any | null>(null);
   const [loading, setLoading] = useState(true);
 
+  const [loadError, setLoadError] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const today = localCalendarDay();
+
   useEffect(() => {
-    (async () => {
-      const today = new Date().toISOString().slice(0, 10);
-      let { data } = await supabase
-        .from("devotionals")
-        .select("*")
-        .eq("is_published", true)
-        .eq("date", today)
-        .maybeSingle();
-      if (!data) {
-        const res = await supabase
-          .from("devotionals")
-          .select("*")
-          .eq("is_published", true)
-          .order("date", { ascending: false })
-          .limit(1)
-          .maybeSingle();
-        data = res.data as any;
+    const controller = new AbortController();
+    let alive = true;
+    const timeout = setTimeout(() => controller.abort(), 8000);
+    setLoading(true);
+    setLoadError(false);
+    void (async () => {
+      try {
+        // An older published devotional may be used; never show tomorrow's.
+        const {data, error} = await supabase.from("devotionals").select("*")
+          .eq("is_published", true).lte("date", today).order("date", {ascending:false})
+          .limit(1).abortSignal(controller.signal).maybeSingle();
+        if (error) throw error;
+        if (alive) setRow(data);
+      } catch {
+        if (alive) { setRow(null); setLoadError(true); }
+      } finally {
+        clearTimeout(timeout);
+        if (alive) setLoading(false);
       }
-      setRow(data);
-      setLoading(false);
     })();
-  }, []);
+    return () => { alive = false; clearTimeout(timeout); controller.abort(); };
+  }, [retry, today]);
 
   const title = L(language, "Daily Devotional", "Devocional Diario", "Devocional Diário");
 
@@ -48,6 +53,17 @@ export function DailyDevotionalScreen({ onBack, language }: Props) {
         <div className="text-zinc-400 text-center py-10">…</div>
       </SimpleScreen>
     );
+  }
+
+  if (loadError) {
+    return <SimpleScreen title={title} icon={<Sunrise className="w-6 h-6" />} onBack={onBack}>
+      <div role="alert" className="space-y-3 py-8 text-center">
+        <p>{L(language,"Could not load the devotional.","No se pudo cargar el devocional.","Não foi possível carregar o devocional.")}</p>
+        <button className="min-h-11 rounded-lg border border-border px-4" onClick={() => setRetry(n => n + 1)}>
+          {L(language,"Try again","Intentar de nuevo","Tentar novamente")}
+        </button>
+      </div>
+    </SimpleScreen>;
   }
 
   if (!row) {
@@ -60,9 +76,9 @@ export function DailyDevotionalScreen({ onBack, language }: Props) {
     );
   }
 
-  const dateStr = new Date(row.date).toLocaleDateString(
+  const dateStr = new Date(`${row.date}T00:00:00Z`).toLocaleDateString(
     language === "es" ? "es" : language === "pt" ? "pt-BR" : "en-US",
-    { weekday: "long", year: "numeric", month: "long", day: "numeric" }
+    { weekday: "long", year: "numeric", month: "long", day: "numeric", timeZone: "UTC" }
   );
   const context = pick(row, "context", language);
   const reflection = pick(row, "reflection", language);

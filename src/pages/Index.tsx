@@ -662,7 +662,7 @@ export default function Index() {
         onOpenChange={setDrawerOpen}
         language={language}
         t={t}
-        onNavigate={(p) => setPage(p)}
+        onNavigate={(p) => { if (p === "community") navigate("/community"); else setPage(p); }}
       />
 
       <div

@@ -249,6 +249,17 @@ test("English → Spanish → Portuguese → English retains QA profile, groups,
     await shown(page.getByText("Prayer in progress", { exact: true }));
     await button("Minimize call").click();
     await button("Back").click();
+    // The side drawer must use the same in-app navigation as the bottom bar.
+    // A full document reload would destroy the active prayer call and its player.
+    await page.evaluate(() => { window.fixtureDrawerNavigationMarker = true; });
+    await button("Menu").click();
+    await page.locator("aside").getByRole("button",{name:"Community",exact:true}).click();
+    await shown(page.getByText("QA Stable Group",{exact:true}));
+    assert.equal(await page.evaluate(() => window.fixtureDrawerNavigationMarker),true,"Drawer must not reload the active room");
+    await shown(button("Return to call"));
+    assert.equal(activity.joins,1);
+    assert.equal(activity.leaves,0);
+    await button("Back").click();
     await button("Profile").click();
     for (const step of [
       ["Language", "Español", "Save Changes", "Perfil", "Comunidad", "Biblioteca", "Artículo de prueba", "Volver a la llamada"],
