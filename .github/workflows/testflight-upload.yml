@@ -3,6 +3,19 @@ name: TestFlight Upload
 on:
   workflow_dispatch:
     inputs:
+      full_release_candidate:
+        description: App Store-eligible original-backend build for the existing private internal tester only (no review)
+        type: boolean
+        required: false
+        default: false
+      validated_commit:
+        description: Exact validated branch SHA for the full candidate
+        type: string
+        required: false
+      approved_build:
+        description: One unused Apple build number for the full candidate
+        type: string
+        required: false
       prayers_internal:
         description: One-off Prayers audio test for the approved owner only
         type: boolean
@@ -31,6 +44,9 @@ on:
         default: internal
 
 env:
+  PF_FULL_RELEASE_CANDIDATE: ${{ inputs.full_release_candidate }}
+  PF_VALIDATED_COMMIT: ${{ inputs.validated_commit }}
+  PF_APPROVED_BUILD: ${{ inputs.approved_build }}
   PF_PRAYERS_INTERNAL: ${{ inputs.prayers_internal }}
   PF_UPLOAD: ${{ inputs.upload }}
   PF_DISTRIBUTION: ${{ inputs.distribution }}
@@ -52,7 +68,7 @@ jobs:
   # Validate required signing inputs on a Linux runner before allocating macOS.
   # This prevents expensive builds from failing late due to missing GitHub secrets.
   signing-preflight:
-    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/test/ios-audio-readiness-2027' && ((inputs.prayers_internal != true && (inputs.upload == false || (inputs.staging_ready == true && inputs.install_first == false))) || (inputs.prayers_internal == true && inputs.upload == true && inputs.distribution == 'internal' && inputs.staging_ready == false && inputs.install_first == false && github.run_attempt == 1 && github.event.repository.private == false && github.repository == 'frankcontact89-sketch/prayerandfireapp')) }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/test/ios-audio-readiness-2027' && ((inputs.full_release_candidate == true && inputs.prayers_internal != true && inputs.upload == true && inputs.distribution == 'internal' && inputs.staging_ready == false && inputs.install_first == false && github.run_attempt == 1 && github.event.repository.private == false && github.repository == 'frankcontact89-sketch/prayerandfireapp' && github.actor == github.repository_owner) || (inputs.full_release_candidate != true && ((inputs.prayers_internal != true && (inputs.upload == false || (inputs.staging_ready == true && inputs.install_first == false))) || (inputs.prayers_internal == true && inputs.upload == true && inputs.distribution == 'internal' && inputs.staging_ready == false && inputs.install_first == false && github.run_attempt == 1 && github.event.repository.private == false && github.repository == 'frankcontact89-sketch/prayerandfireapp')))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -64,12 +80,23 @@ jobs:
         if: inputs.upload == true
         with:
           node-version: '22'
+      - name: Verify full candidate dispatch matches the exact validated commit
+        if: inputs.full_release_candidate == true
+        run: |
+          set -euo pipefail
+          [[ "$PF_VALIDATED_COMMIT" =~ ^[a-f0-9]{40}$ ]]
+          test "$PF_VALIDATED_COMMIT" = "$GITHUB_SHA"
+          [[ "$PF_APPROVED_BUILD" =~ ^[1-9][0-9]{5}$ ]]
+          test "$PF_APPROVED_BUILD" -gt 129801
+          node --test tests/testflight-full-profile.test.mjs
+          node scripts/testflight-full-profile.mjs
+
       - name: Verify controlled profile before deciding to sign
         if: inputs.prayers_internal == true
         run: node scripts/testflight-prayers-preflight.mjs --check
 
       - name: Verify isolated HTTPS and the two-account Auth, Community, and Prayer Room test
-        if: inputs.upload == true && inputs.prayers_internal != true
+        if: inputs.upload == true && inputs.prayers_internal != true && inputs.full_release_candidate != true
         env:
           PF_STAGE_URL: ${{ vars.PF_STAGING_SUPABASE_URL }}
           PF_STAGE_REF: ${{ vars.PF_STAGING_SUPABASE_REF }}
@@ -129,7 +156,7 @@ jobs:
             const sig = sign('sha256',Buffer.from(unsigned),{key:pem,dsaEncoding:'ieee-p1363'}).toString('base64url');
             const url = new URL(path,'https://api.appstoreconnect.apple.com');
             const headers = { authorization:'Bearer '+unsigned+'.'+sig };
-            const r = process.env.PF_PRAYERS_INTERNAL === 'true'
+            const r = (process.env.PF_PRAYERS_INTERNAL === 'true' || process.env.PF_FULL_RELEASE_CANDIDATE === 'true')
               ? await (await import('./scripts/testflight-readonly.mjs')).verifiedGet(url, headers, { label: 'App Store Connect' })
               : await fetch(url,{method:'GET',redirect:'error',headers,signal:AbortSignal.timeout(15000)});
             if (!r.ok) throw Error('App Store Connect HTTP '+r.status);
@@ -145,8 +172,8 @@ jobs:
             const expected = new Set(approved);
             const app=await get('/v1/apps/6757282653?fields%5Bapps%5D=bundleId');
             if(app.data?.attributes?.bundleId!=='com.frankcontact89.prayerandfiremobile') throw Error('Existing app record mismatch');
-            if(process.env.PF_PRAYERS_INTERNAL === 'true') {
-              const build = process.env.PF_PRAYERS_BUILD;
+            if(process.env.PF_PRAYERS_INTERNAL === 'true' || process.env.PF_FULL_RELEASE_CANDIDATE === 'true') {
+              const build = process.env.PF_FULL_RELEASE_CANDIDATE === 'true' ? process.env.PF_APPROVED_BUILD : process.env.PF_PRAYERS_BUILD;
               if(!/^\d+$/.test(build)) throw Error('Missing approved controlled build number');
               const used = await get('/v1/builds?filter%5Bapp%5D=6757282653&filter%5Bversion%5D='+build+'&limit=1');
               if(!Array.isArray(used.data) || used.data.length || used.links?.next)
@@ -186,7 +213,8 @@ jobs:
             const internal=groups.data.filter(row=>row.attributes.isInternalGroup===true);
             if(groups.links?.next || !Array.isArray(groups.data) || groups.data.some(row =>
               typeof row.attributes?.isInternalGroup !== 'boolean' ||
-              (!row.attributes.isInternalGroup && row.attributes.hasAccessToAllBuilds === true)))
+              (!row.attributes.isInternalGroup && (row.attributes.hasAccessToAllBuilds === true ||
+                (process.env.PF_FULL_RELEASE_CANDIDATE === 'true' && row.attributes.publicLinkEnabled === true)))))
               throw Error('Cannot verify complete TestFlight group list');
             const target=internal.find(row=>row.id==='5e269b8f-d62e-43a8-b075-a565a7208278');
             if(!target || target.attributes.publicLinkEnabled===true) throw Error('Verified private Team (Expo) group not found');
@@ -282,7 +310,11 @@ jobs:
           # A rerun keeps GITHUB_RUN_NUMBER but increments GITHUB_RUN_ATTEMPT.
           # Give each upload attempt a distinct CFBundleVersion to avoid Apple duplicate-build rejection.
           BUILD_NUMBER=$((100000 + GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT))
-          if [ "$PF_PRAYERS_INTERNAL" = true ]; then
+          if [ "$PF_FULL_RELEASE_CANDIDATE" = true ]; then
+            BUILD_NUMBER="$PF_APPROVED_BUILD"
+            test "$PF_VALIDATED_COMMIT" = "$(git rev-parse HEAD)"
+            [[ "$BUILD_NUMBER" =~ ^[1-9][0-9]{5}$ ]]
+          elif [ "$PF_PRAYERS_INTERNAL" = true ]; then
             BUILD_NUMBER="$PF_PRAYERS_BUILD"
             [[ "$BUILD_NUMBER" =~ ^[0-9]+$ ]]
           fi
@@ -370,7 +402,10 @@ jobs:
           VITE_SUPABASE_PUBLISHABLE_KEY: ${{ inputs.upload && secrets.PF_STAGING_SUPABASE_PUBLISHABLE_KEY || 'sb_publishable_compile_only_fixture' }}
         run: |
           set -euo pipefail
-          if [ "$PF_PRAYERS_INTERNAL" = true ]; then
+          if [ "$PF_FULL_RELEASE_CANDIDATE" = true ]; then
+            unset VITE_SUPABASE_URL VITE_SUPABASE_PUBLISHABLE_KEY VITE_PF_PRAYERS_INTERNAL VITE_PF_ISOLATED_STAGE
+            node scripts/testflight-full-profile.mjs
+          elif [ "$PF_PRAYERS_INTERNAL" = true ]; then
             unset VITE_SUPABASE_URL VITE_SUPABASE_PUBLISHABLE_KEY
             node scripts/testflight-prayers-preflight.mjs --check
             export VITE_PF_PRAYERS_INTERNAL=1
@@ -408,13 +443,16 @@ jobs:
           test -s ios/App/App/public/index.html || { echo "::error::Capacitor did not copy web entry point to iOS"; exit 1; }
           test -d ios/App/App/public/assets || { echo "::error::Capacitor did not copy compiled web assets to iOS"; exit 1; }
           python3 - <<'PY'
-          import json
+          import json, os
           from pathlib import Path
           p = Path("ios/App/App/capacitor.config.json")
           d = json.loads(p.read_bytes())
           if d.get("appId") != "com.frankcontact89.prayerandfiremobile" or d.get("server", {}).get("url"):
               raise SystemExit("Unapproved bundle or remote WebView")
-          d.setdefault("server", {})["hostname"] = "pf-audio-testflight.invalid"
+          if os.environ["PF_FULL_RELEASE_CANDIDATE"] != "true":
+              d.setdefault("server", {})["hostname"] = "pf-audio-testflight.invalid"
+          elif d.get("server", {}).get("hostname", "localhost") != "localhost":
+              raise SystemExit("Full candidate cannot change the installed app's storage origin")
           p.write_text(json.dumps(d))
           PY
 
@@ -506,6 +544,7 @@ jobs:
           echo "Uploading Prayer & Fire ${APP_VERSION} (${BUILD_NUMBER})"
 
       - name: Remove push capabilities from the internal audio candidate only
+        if: inputs.full_release_candidate != true
         run: |
           python3 - <<'PY'
           import plistlib
@@ -625,6 +664,9 @@ jobs:
             echo "::error::App Store profile does not match Prayer & Fire team and bundle ID"
             exit 1
           fi
+          if [ "$PF_FULL_RELEASE_CANDIDATE" = true ]; then
+            test "$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:aps-environment' "$RUNNER_TEMP/appstore-profile.plist")" = production
+          fi
           mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
           cp "$RUNNER_TEMP/appstore.mobileprovision" "$HOME/Library/MobileDevice/Provisioning Profiles/$PROFILE_UUID.mobileprovision"
           echo "IOS_PROFILE_UUID=$PROFILE_UUID" >> "$GITHUB_ENV"
@@ -678,8 +720,13 @@ jobs:
           xcodebuild -help > "$RUNNER_TEMP/xcode-export-help.log" 2>&1 || true
           case "$QA_DISTRIBUTION_MODE" in
             internal)
-              grep -q testFlightInternalTestingOnly "$RUNNER_TEMP/xcode-export-help.log" || { echo "Internal-only export flag unavailable"; exit 1; }
-              INTERNAL_FLAG='<key>testFlightInternalTestingOnly</key><true/>'
+              if [ "$PF_FULL_RELEASE_CANDIDATE" = true ]; then
+                # Restrict delivery by Apple group; don't make this binary ineligible for future App Review.
+                INTERNAL_FLAG=''
+              else
+                grep -q testFlightInternalTestingOnly "$RUNNER_TEMP/xcode-export-help.log" || { echo "Internal-only export flag unavailable"; exit 1; }
+                INTERNAL_FLAG='<key>testFlightInternalTestingOnly</key><true/>'
+              fi
               ;;
             external-preparation) INTERNAL_FLAG='' ;;
             *) exit 1 ;;
@@ -741,7 +788,7 @@ jobs:
           echo "IPA_PATH=$IPA_PATH" >> "$GITHUB_ENV"
 
       - name: Validate isolated staging IPA with App Store Connect
-        if: inputs.upload == true && inputs.prayers_internal != true
+        if: inputs.upload == true && inputs.prayers_internal != true && inputs.full_release_candidate != true
         env:
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
         run: |
@@ -779,25 +826,36 @@ jobs:
           /usr/bin/plutil -lint "$IPA_DIR/entitlements.plist"
           security cms -D -i "$APP/embedded.mobileprovision" > "$IPA_DIR/profile.plist"
           python3 - "$APP/Info.plist" "$IPA_DIR/entitlements.plist" "$APP/capacitor.config.json" <<'PY'
-          import json, plistlib, sys
+          import json, os, plistlib, sys
           with open(sys.argv[1], "rb") as f: info = plistlib.load(f)
           with open(sys.argv[2], "rb") as f: ent = plistlib.load(f)
           if not isinstance(ent, dict) or not ent:
               raise SystemExit("Signed IPA entitlements must be a nonempty property-list dictionary")
           with open(sys.argv[3]) as f: capacitor = json.load(f)
-          if ("aps-environment" in ent or ent.get("get-task-allow", False)
-              or "remote-notification" in info.get("UIBackgroundModes", [])
-              or capacitor.get("server", {}).get("url")
-              or capacitor.get("server", {}).get("hostname") != "pf-audio-testflight.invalid"):
-              raise SystemExit("Signed IPA has push, debug entitlement, or a remote WebView")
+          if os.environ["PF_FULL_RELEASE_CANDIDATE"] == "true":
+              if (ent.get("aps-environment") != "production" or ent.get("get-task-allow", False)
+                  or "remote-notification" not in info.get("UIBackgroundModes", [])
+                  or "audio" not in info.get("UIBackgroundModes", [])
+                  or capacitor.get("server", {}).get("url")
+                  or capacitor.get("server", {}).get("hostname", "localhost") != "localhost"):
+                  raise SystemExit("Full IPA lacks required push/audio or contains debug/remote resources")
+          else:
+              if ("aps-environment" in ent or ent.get("get-task-allow", False)
+                  or "remote-notification" in info.get("UIBackgroundModes", [])
+                  or capacitor.get("server", {}).get("url")
+                  or capacitor.get("server", {}).get("hostname") != "pf-audio-testflight.invalid"):
+                  raise SystemExit("Signed IPA has push, debug entitlement, or a remote WebView")
           PY
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")" = com.frankcontact89.prayerandfiremobile
           python3 - "$RUNNER_TEMP/ExportOptions.plist" "$QA_DISTRIBUTION_MODE" <<'PY'
-          import plistlib, sys
+          import os, plistlib, sys
           with open(sys.argv[1], "rb") as f: options = plistlib.load(f)
           mode = sys.argv[2]
           if mode == "internal":
-              assert options.get("testFlightInternalTestingOnly") is True
+              if os.environ["PF_FULL_RELEASE_CANDIDATE"] == "true":
+                  assert "testFlightInternalTestingOnly" not in options
+              else:
+                  assert options.get("testFlightInternalTestingOnly") is True
           elif mode == "external-preparation":
               assert "testFlightInternalTestingOnly" not in options
           else: raise SystemExit("Distribution mode invalid")
@@ -809,6 +867,8 @@ jobs:
             python3 scripts/testflight-prayers-scope.py --signed-app "$APP" \
               --entitlements "$IPA_DIR/entitlements.plist" --export-options "$RUNNER_TEMP/ExportOptions.plist" \
               --build "$BUILD_NUMBER" --version "$APP_VERSION"
+          elif [ "$PF_FULL_RELEASE_CANDIDATE" = true ]; then
+            node scripts/testflight-full-profile.mjs "$APP/public"
           else
             grep -RqF -- "$STAGE_URL" "$APP/public"
             if grep -RqiE -- 'xikmhnulxksadgvzajdk|yecywtxbuhfukergbwfc|yufzlqcuvmirniruwyio|[.]app[.]github[.]dev' "$APP/public"; then
@@ -817,7 +877,7 @@ jobs:
             fi
           fi
       - name: Require explicit Apple validation of the controlled IPA
-        if: inputs.prayers_internal == true
+        if: inputs.prayers_internal == true || inputs.full_release_candidate == true
         env:
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
         run: node scripts/testflight-apple-validate.mjs
@@ -848,7 +908,7 @@ jobs:
             const sig = sign('sha256',Buffer.from(unsigned),{key:pem,dsaEncoding:'ieee-p1363'}).toString('base64url');
             const url = new URL(path,'https://api.appstoreconnect.apple.com');
             const headers = { authorization:'Bearer '+unsigned+'.'+sig };
-            const r = process.env.PF_PRAYERS_INTERNAL === 'true'
+            const r = (process.env.PF_PRAYERS_INTERNAL === 'true' || process.env.PF_FULL_RELEASE_CANDIDATE === 'true')
               ? await (await import('./scripts/testflight-readonly.mjs')).verifiedGet(url, headers, { label: 'App Store Connect' })
               : await fetch(url,{method:'GET',redirect:'error',headers,signal:AbortSignal.timeout(15000)});
             if (!r.ok) throw Error('App Store Connect HTTP '+r.status);
@@ -864,8 +924,8 @@ jobs:
             const expected = new Set(approved);
             const app=await get('/v1/apps/6757282653?fields%5Bapps%5D=bundleId');
             if(app.data?.attributes?.bundleId!=='com.frankcontact89.prayerandfiremobile') throw Error('Existing app record mismatch');
-            if(process.env.PF_PRAYERS_INTERNAL === 'true') {
-              const build = process.env.PF_PRAYERS_BUILD;
+            if(process.env.PF_PRAYERS_INTERNAL === 'true' || process.env.PF_FULL_RELEASE_CANDIDATE === 'true') {
+              const build = process.env.PF_FULL_RELEASE_CANDIDATE === 'true' ? process.env.PF_APPROVED_BUILD : process.env.PF_PRAYERS_BUILD;
               if(!/^\d+$/.test(build)) throw Error('Missing approved controlled build number');
               const used = await get('/v1/builds?filter%5Bapp%5D=6757282653&filter%5Bversion%5D='+build+'&limit=1');
               if(!Array.isArray(used.data) || used.data.length || used.links?.next)
@@ -905,7 +965,8 @@ jobs:
             const internal=groups.data.filter(row=>row.attributes.isInternalGroup===true);
             if(groups.links?.next || !Array.isArray(groups.data) || groups.data.some(row =>
               typeof row.attributes?.isInternalGroup !== 'boolean' ||
-              (!row.attributes.isInternalGroup && row.attributes.hasAccessToAllBuilds === true)))
+              (!row.attributes.isInternalGroup && (row.attributes.hasAccessToAllBuilds === true ||
+                (process.env.PF_FULL_RELEASE_CANDIDATE === 'true' && row.attributes.publicLinkEnabled === true)))))
               throw Error('Cannot verify complete TestFlight group list');
             const target=internal.find(row=>row.id==='5e269b8f-d62e-43a8-b075-a565a7208278');
             if(!target || target.attributes.publicLinkEnabled===true) throw Error('Verified private Team (Expo) group not found');
@@ -929,7 +990,7 @@ jobs:
         run: node scripts/testflight-prayers-preflight.mjs --check
 
       - name: Recheck HTTPS and QA approval immediately before upload
-        if: inputs.upload == true && inputs.prayers_internal != true
+        if: inputs.upload == true && inputs.prayers_internal != true && inputs.full_release_candidate != true
         env:
           PF_STAGE_URL: ${{ vars.PF_STAGING_SUPABASE_URL }}
           PF_STAGE_REF: ${{ vars.PF_STAGING_SUPABASE_REF }}
@@ -945,7 +1006,7 @@ jobs:
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
         run: |
           set -euo pipefail
-          if [ "$PF_PRAYERS_INTERNAL" = true ]; then
+          if [ "$PF_PRAYERS_INTERNAL" = true ] || [ "$PF_FULL_RELEASE_CANDIDATE" = true ]; then
             set +e
             xcrun altool --upload-app --type ios --file "$IPA_PATH" --apiKey "$APP_STORE_CONNECT_KEY_ID" \
               --apiIssuer "$APP_STORE_CONNECT_ISSUER_ID" 2>&1 | tee "$RUNNER_TEMP/pf-upload.log"
@@ -969,7 +1030,7 @@ jobs:
         if: inputs.upload == true
         run: |
           echo "### TestFlight upload submitted" >> "$GITHUB_STEP_SUMMARY"
-          if [ "$PF_PRAYERS_INTERNAL" = true ] && [ "${APPLE_UPLOAD_ACCEPTED:-0}" != 1 ]; then
+          if { [ "$PF_PRAYERS_INTERNAL" = true ] || [ "$PF_FULL_RELEASE_CANDIDATE" = true ]; } && [ "${APPLE_UPLOAD_ACCEPTED:-0}" != 1 ]; then
             echo "Prayer & Fire ${APP_VERSION} (${BUILD_NUMBER}): upload attempted once; waiting for readback." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "Prayer & Fire ${APP_VERSION} (${BUILD_NUMBER}) was uploaded to App Store Connect for TestFlight processing." >> "$GITHUB_STEP_SUMMARY"
@@ -997,7 +1058,7 @@ jobs:
             const signed = sign('sha256',Buffer.from(payload),{key:pem,dsaEncoding:'ieee-p1363'}).toString('base64url');
             const url = new URL(path,'https://api.appstoreconnect.apple.com');
             const headers = {authorization:'Bearer '+payload+'.'+signed};
-            const r = process.env.PF_PRAYERS_INTERNAL === 'true'
+            const r = (process.env.PF_PRAYERS_INTERNAL === 'true' || process.env.PF_FULL_RELEASE_CANDIDATE === 'true')
               ? await (await import('./scripts/testflight-readonly.mjs')).verifiedGet(url, headers, { label: 'App Store Connect' })
               : await fetch(url,{headers,signal:AbortSignal.timeout(15000)});
             if (!r.ok) throw Error('App Store Connect HTTP '+r.status);
@@ -1011,9 +1072,10 @@ jobs:
               const state=build?.attributes?.processingState || 'NOT_LISTED';
               if(state==='FAILED'||state==='INVALID') throw Error('Build '+state);
               if(state==='VALID'){
-                const expected = process.env.QA_DISTRIBUTION_MODE==='internal' ? 'INTERNAL_ONLY' : 'APP_STORE_ELIGIBLE';
+                const full = process.env.PF_FULL_RELEASE_CANDIDATE === 'true';
+                const expected = process.env.QA_DISTRIBUTION_MODE==='internal' && !full ? 'INTERNAL_ONLY' : 'APP_STORE_ELIGIBLE';
                 if(build.attributes?.buildAudienceType!==expected) throw Error('Unexpected Apple build audience; do not distribute');
-                if(expected==='APP_STORE_ELIGIBLE') {
+                if(expected==='APP_STORE_ELIGIBLE' && !full) {
                   console.log(JSON.stringify({build:version,processing:state,audience:'external-preparation',reviewRequested:false}));
                   return;
                 }
