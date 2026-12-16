@@ -31,12 +31,3 @@ export function SimpleScreen({ title, subtitle, onBack, icon, children, theme = 
     </div>
   );
 }
-
-export function ComingSoonBlock({ text }: { text: string }) {
-  return (
-    <div className="rounded-2xl border border-[#E5BB70]/25 bg-[#220D19]/70 p-8 text-center">
-      <div className="text-5xl mb-3">🔥</div>
-      <p className="text-zinc-300">{text}</p>
-    </div>
-  );
-}

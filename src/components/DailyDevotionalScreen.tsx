@@ -70,7 +70,7 @@ export function DailyDevotionalScreen({ onBack, language }: Props) {
     return (
       <SimpleScreen title={title} icon={<Sunrise className="w-6 h-6" />} onBack={onBack}>
         <div className="text-zinc-400 text-center py-10">
-          {L(language, "No devotional published yet. Check back soon.", "Aún no hay devocional publicado. Vuelve pronto.", "Ainda não há devocional publicado. Volte em breve.")}
+          {L(language, "No devotional is available today.", "No hay devocional disponible para hoy.", "Não há devocional disponível para hoje.")}
         </div>
       </SimpleScreen>
     );

@@ -38,6 +38,9 @@ function DirectMessagesView({ otherId, userId, name, language, onClose, inline =
   const scheduleRefresh = useRef<(() => void) | null>(null);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
+  const sendingRef = useRef(false);
+  const receiptPending = useRef(new Set<string>());
+  const [loadingHistory, setLoadingHistory] = useState(() => !directMemory.read(userId, otherId));
   const [loadError, setLoadError] = useState(false);
   const [sendError, setSendError] = useState(false);
   const t = (en: string, es: string, pt: string) => language === "es" ? es : language === "pt" ? pt : en;
@@ -45,24 +48,40 @@ function DirectMessagesView({ otherId, userId, name, language, onClose, inline =
     if (!active.current) return;
     const request = ++seq.current;
     const epoch = directMemory.epoch();
-    const { data, error } = await supabase.from("community_direct_messages").select("*")
+    const query = supabase.from("community_direct_messages").select("*")
       .or(`and(sender_id.eq.${userId},recipient_id.eq.${otherId}),and(sender_id.eq.${otherId},recipient_id.eq.${userId})`)
       .order("created_at", { ascending: false }).limit(50);
+    const { data, error } = await (typeof AbortSignal.timeout === "function" ? query.abortSignal(AbortSignal.timeout(8000)) : query);
     if (!active.current || request !== seq.current || epoch !== directMemory.epoch()) return;
+    setLoadingHistory(false);
     setLoadError(!!error);
     if (error?.code === "42501") { directMemory.clear(); setMessages([]); return; }
     if (data) {
       const rows = [...data].reverse();
       directMemory.write(userId, otherId, rows, epoch);
       setMessages(rows);
-      const unread = data.filter(message => message.recipient_id === userId && !message.read_at).map(message => message.id);
-      if (unread.length) await supabase.from("community_direct_messages").update({ read_at: new Date().toISOString() })
-        .eq("recipient_id", userId).is("read_at", null).in("id", unread);
+      const unread = data.filter(message => message.recipient_id === userId && !message.read_at && !receiptPending.current.has(message.id)).map(message => message.id);
+      if (unread.length) {
+        unread.forEach(id => receiptPending.current.add(id));
+        // Read receipts are best-effort and must not hold the history queue.
+        void (async () => {
+          const controller = new AbortController();
+          const deadline = window.setTimeout(() => controller.abort(), 8000);
+          try {
+            await supabase.from("community_direct_messages").update({ read_at: new Date().toISOString() })
+              .eq("recipient_id", userId).is("read_at", null).in("id", unread).abortSignal(controller.signal);
+          } catch { /* A subsequent refresh can retry. */ }
+          finally {
+            window.clearTimeout(deadline);
+            unread.forEach(id => receiptPending.current.delete(id));
+          }
+        })();
+      }
     }
   }, [userId, otherId]);
   useEffect(() => {
     active.current = true;
-    const history = coalesceRefresh(load, () => setLoadError(true));
+    const history = coalesceRefresh(load, () => { setLoadingHistory(false); setLoadError(true); });
     const schedule = history.refresh;
     scheduleRefresh.current = schedule;
     const changed = (payload: { new: Record<string, unknown> }) => {
@@ -95,8 +114,9 @@ function DirectMessagesView({ otherId, userId, name, language, onClose, inline =
     event.preventDefault();
     const epoch = directMemory.epoch();
     const body = draft.trim();
-    if (!body || sending) return;
+    if (!body || sendingRef.current) return;
     if (isBlockedContent(body)) { setSendError(true); return; }
+    sendingRef.current = true;
     setSending(true);
     try {
       const { data, error } = await supabase.from("community_direct_messages").insert({ recipient_id: otherId, body }).select("*").single();
@@ -113,20 +133,28 @@ function DirectMessagesView({ otherId, userId, name, language, onClose, inline =
         body: { kind: "direct_message", message_id: data.id },
       }).catch(() => {});
     } catch { setSendError(true); }
-    finally { setSending(false); }
+    finally { sendingRef.current = false; setSending(false); }
   };
 
   const conversation = <>
         <ol className={inline ? "min-h-0 flex-1 overflow-y-auto space-y-2 px-4 py-4" : "max-h-[35dvh] overflow-y-auto space-y-2"}>
           {messages.map(message => <li key={message.id} className={`whitespace-pre-wrap break-words rounded-xl px-3 py-2 text-sm ${message.sender_id === userId ? "ml-8 bg-primary text-primary-foreground" : "mr-8 bg-secondary"}`}>{message.body}</li>)}
         </ol>
-        {loadError && <p role="alert" className="text-sm text-destructive">{t("Could not load messages", "No se cargaron los mensajes", "Não foi possível carregar as mensagens")}</p>}
+        {loadingHistory && !loadError && <p role="status" className="px-4 py-2 text-sm text-muted-foreground">{t("Loading messages…", "Cargando mensajes…", "Carregando mensagens…")}</p>}
+        {loadError && <div className="flex items-center justify-between gap-2 px-4 py-1">
+          <p role="alert" className="text-sm text-destructive">{t("Could not load messages", "No se cargaron los mensajes", "Não foi possível carregar as mensagens")}</p>
+          <button type="button" className="min-h-11 rounded-lg px-3 text-sm underline" onClick={() => {
+            setLoadingHistory(true);
+            setLoadError(false);
+            scheduleRefresh.current?.();
+          }}>{t("Try again", "Reintentar", "Tentar novamente")}</button>
+        </div>}
         <form className={inline ? "flex gap-2 border-t border-border bg-card p-3" : "flex gap-2"} onSubmit={send}>
           <input value={draft} onChange={event => setDraft(event.currentTarget.value)} maxLength={2000} disabled={sending}
             className="min-h-11 min-w-0 flex-1 rounded-lg border bg-background px-3 text-base"
             aria-label={t("Message", "Mensaje", "Mensagem")} />
-          <button disabled={sending || !draft.trim()} className="rounded-lg bg-primary px-3 text-primary-foreground disabled:opacity-50">
-            {t("Send", "Enviar", "Enviar")}
+          <button type="submit" aria-busy={sending} disabled={sending || !draft.trim()} className="min-h-11 min-w-11 rounded-lg bg-primary px-3 text-primary-foreground active:opacity-80 disabled:opacity-50">
+            {sending ? t("Sending…", "Enviando…", "Enviando…") : t("Send", "Enviar", "Enviar")}
           </button>
         </form>
         {sendError && <p role="alert" className="text-sm text-destructive">{t("Message could not be sent", "No se pudo enviar el mensaje", "Não foi possível enviar a mensagem")}</p>}

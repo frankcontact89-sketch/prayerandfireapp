@@ -20,7 +20,7 @@ test("Community private chat serializes reconnect refreshes and retains confirme
   });
   const first = deferred(), second = deferred();
   const firstStarted = deferred(), secondStarted = deferred();
-  const secondDone = deferred();
+  const secondDone = deferred(), receiptReply = deferred();
   try {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
     const uid = "10000000-0000-4000-8000-000000000001";
@@ -83,6 +83,7 @@ test("Community private chat serializes reconnect refreshes and retains confirme
           assert.equal(url.searchParams.get("read_at"), "is.null");
           assert.equal(url.searchParams.get("id"), `in.(${incoming.id})`);
           receipts++;
+          await receiptReply.pending;
           incoming.read_at = route.request().postDataJSON().read_at;
           return route.fulfill({ status: 204, headers });
         }
@@ -136,9 +137,16 @@ test("Community private chat serializes reconnect refreshes and retains confirme
     for (let i = 0; !receipts && i < 40; i++) await page.waitForTimeout(25);
     assert.equal(receipts, 1);
     assert.equal(reads, 2, "Only one catch-up query is needed");
+    messages.push({...incoming,id:"30000000-0000-4000-8000-000000000003",body:"Arrived while receipt waited",created_at:"2026-12-15T12:02:00Z",read_at:"2026-12-15T12:02:02Z"});
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await page.getByText("Arrived while receipt waited", {exact:true}).waitFor({timeout:4000});
+    assert.equal(receipts,1,"pending read receipt is not duplicated");
+    assert.equal(peak,1,"the read receipt does not cause parallel history reads");
+    receiptReply.release();
   } finally {
     first.release();
     second.release();
+    receiptReply.release();
     await browser.close();
   }
 });

@@ -61,11 +61,6 @@ export default function PushToggle({ lang = "en" as Lang }: { lang?: Lang }) {
       } finally {
         setBusy(false);
       }
-      setNote(L(
-        "Community alerts are off on this iPhone.",
-        "Las alertas de la Comunidad están desactivadas en este iPhone.",
-        "Os alertas da Comunidade estão desativados neste iPhone.",
-      ));
       return;
     }
 
@@ -82,11 +77,6 @@ export default function PushToggle({ lang = "en" as Lang }: { lang?: Lang }) {
 
     if (status === "granted" && state.enabled) {
       setOn(true);
-      setNote(L(
-        "Community alerts are enabled on this iPhone.",
-        "Las alertas de la Comunidad están activadas en este iPhone.",
-        "Os alertas da Comunidade estão ativados neste iPhone.",
-      ));
       return;
     }
 
@@ -104,11 +94,6 @@ export default function PushToggle({ lang = "en" as Lang }: { lang?: Lang }) {
 
     if (status === "unsupported" || !state.supported) {
       setSupported(false);
-      setNote(L(
-        "Notifications are not available on this build yet.",
-        "Las notificaciones todavía no están disponibles en esta versión.",
-        "As notificações ainda não estão disponíveis nesta versão.",
-      ));
       return;
     }
 
@@ -131,7 +116,7 @@ export default function PushToggle({ lang = "en" as Lang }: { lang?: Lang }) {
     }
   };
 
-  const unavailable = supported === false;
+  if (supported === false || (supported === null && !failed)) return null;
 
   return (
     <div className="rounded-2xl bg-card text-card-foreground border border-border overflow-hidden">
@@ -141,27 +126,20 @@ export default function PushToggle({ lang = "en" as Lang }: { lang?: Lang }) {
         </div>
       </div>
 
-      <div className="px-4 pb-4 flex items-center gap-3">
+      {supported === true && <div className="px-4 pb-4 flex items-center gap-3">
         {on ? <Bell className="w-5 h-5 text-[#DBB375]" /> : <BellOff className="w-5 h-5 text-muted-foreground" />}
         <div className="flex-1 min-w-0">
           <div className="font-bold text-sm">
-            {L("Allow alerts on this iPhone", "Permitir alertas en este iPhone", "Permitir alertas neste iPhone")}
+            {L("Allow alerts on this device", "Permitir alertas en este dispositivo", "Permitir alertas neste dispositivo")}
           </div>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            {L(
-              "Get iPhone alerts for new Community messages, mentions and announcements.",
-              "Recibe alertas en tu iPhone por nuevos mensajes, menciones y anuncios de la Comunidad.",
-              "Receba alertas no iPhone sobre novas mensagens, menções e anúncios da Comunidade.",
-            )}
-          </p>
         </div>
         <Switch
-          aria-label={L("Allow alerts on this iPhone", "Permitir alertas en este iPhone", "Permitir alertas neste iPhone")}
+          aria-label={L("Allow alerts on this device", "Permitir alertas en este dispositivo", "Permitir alertas neste dispositivo")}
           checked={on}
           onCheckedChange={change}
-          disabled={busy || unavailable}
+          disabled={busy}
         />
-      </div>
+      </div>}
 
       {busy && (
         <div className="px-4 pb-3 text-xs text-muted-foreground flex items-center gap-2">
@@ -200,16 +178,6 @@ export default function PushToggle({ lang = "en" as Lang }: { lang?: Lang }) {
           >
             {L("Try again", "Intentar de nuevo", "Tentar novamente")}
           </button>
-        </div>
-      )}
-
-      {!busy && unavailable && (
-        <div className="px-4 pb-4 text-xs text-muted-foreground">
-          {L(
-            "Notifications are not available on this build yet.",
-            "Las notificaciones todavía no están disponibles en esta versión.",
-            "As notificações ainda não estão disponíveis nesta versão.",
-          )}
         </div>
       )}
     </div>

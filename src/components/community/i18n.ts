@@ -121,7 +121,7 @@ export const dict = {
     addMembers: "Adicionar membros", admins: "Administradores do grupo", noResults: "Nenhuma pessoa disponível",
     privateTitle: "Comunidade privada", privateBody: "A Comunidade Prayer & Fire é privada. Solicite acesso e um líder irá revisar seu pedido.",
     requestAccess: "Solicitar acesso", requesting: "Enviando…", pendingTitle: "Pedido pendente",
-    pendingBody: "Seu pedido foi enviado. Um líder aprovará em breve.",
+    pendingBody: "Seu pedido foi enviado e aguarda análise.",
     rejectedTitle: "Acesso não aprovado", rejectedBody: "Seu pedido não foi aprovado. Você pode falar com um líder para mais informações.",
     requestsPanel: "Pedidos de acesso", noRequests: "Nenhum pedido pendente", approve: "Aprovar", reject: "Recusar",
     manageAdmins: "Administradores da comunidade", makeAdmin: "Tornar administrador", removeAdmin: "Remover administrador", owner: "Dono", admin: "Administrador", member: "Membro",

@@ -423,14 +423,8 @@ export function AbbaAcademyPortalScreen({ onBack, language }: { onBack: () => vo
           <div className="rounded-2xl border border-[#365D87] bg-[#102A4A] p-6">
             <GraduationCap className="mb-4 h-10 w-10 text-[#D9BD81]" aria-hidden="true" />
             <h2 className="text-xl font-semibold">
-              {L(language, "Academy connection pending", "Conexión con la Academia pendiente", "Conexão com a Academia pendente")}
+              {L(language, "Academy access could not be verified", "No se pudo verificar el acceso a la Academia", "Não foi possível verificar o acesso à Academia")}
             </h2>
-            <p className="mt-3 text-sm leading-6 text-slate-200">
-              {L(language,
-                "Your lessons will appear here once secure enrollment verification is enabled. No additional password is required on this screen.",
-                "Tus clases aparecerán aquí cuando se active la verificación segura de inscripción. No se requiere otra contraseña en esta pantalla.",
-                "Suas aulas aparecerão aqui quando a verificação segura da matrícula for ativada. Nenhuma outra senha é necessária nesta tela.")}
-            </p>
             <button type="button" onClick={() => setRetry((value) => value + 1)}
               className="mt-5 rounded-lg border border-[#D9BD81] px-4 py-2 text-sm text-[#D9BD81]">
               {L(language, "Try again", "Intentar de nuevo", "Tentar novamente")}
@@ -521,7 +515,7 @@ export function AbbaAcademyPortalScreen({ onBack, language }: { onBack: () => vo
                 <h2 className="mb-4 text-lg font-semibold">{L(language, "My courses", "Mis cursos", "Meus cursos")}</h2>
                 {courses.length === 0 && (
                   <p role="status" className="rounded-xl border border-[#365D87] p-4 text-sm text-slate-200">
-                    {L(language, "Your enrollment is active. Your courses will appear here when they open.", "Tu inscripción está activa. Tus cursos aparecerán aquí cuando estén disponibles.", "Sua matrícula está ativa. Seus cursos aparecerão aqui quando estiverem disponíveis.")}
+                    {L(language, "No courses are available for this enrollment.", "No hay cursos disponibles para esta matrícula.", "Não há cursos disponíveis para esta matrícula.")}
                   </p>
                 )}
                 {courses.map((course) => (

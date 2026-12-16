@@ -1,11 +1,9 @@
 import React, { useState, useEffect } from "react";
 import { supabase } from "@/integrations/supabase/client";
-import { Flame, ArrowLeft, Trash2, X, Settings } from "lucide-react";
+import { Flame, ArrowLeft, Trash2, X } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Switch } from "@/components/ui/switch";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { setLastReadAtNow } from "@/lib/notifications-last-seen";
 import { useAppLanguage } from "@/lib/app-language";
 import PushToggle from "@/components/community/PushToggle";
@@ -18,16 +16,12 @@ export function NotificationsScreen({ t, onBack }: NotificationsScreenProps) {
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedNotification, setSelectedNotification] = useState<Notification | null>(null);
-  const [notificationsEnabled, setNotificationsEnabled] = useState(true);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const { toast } = useToast();
 
   useEffect(() => {
     
     fetchNotifications();
 
-    const saved = localStorage.getItem('notifications_enabled');
-    if (saved !== null) setNotificationsEnabled(JSON.parse(saved));
 
     // Subscribe to realtime changes for this screen
     const channel = supabase
@@ -119,7 +113,6 @@ export function NotificationsScreen({ t, onBack }: NotificationsScreenProps) {
     // Always update local last read timestamp
     setLastReadAtNow();
   };
-  const toggleNotifications = (enabled: boolean) => { setNotificationsEnabled(enabled); localStorage.setItem('notifications_enabled', JSON.stringify(enabled)); toast({ title: enabled ? t("notificationsEnabled") : t("notificationsDisabled"), description: enabled ? t("youWillReceiveNotifications") : t("notificationsDisabledMsg") }); };
 
   const unreadCount = notifications.filter(n => !n.is_read).length;
 
@@ -162,22 +155,11 @@ export function NotificationsScreen({ t, onBack }: NotificationsScreenProps) {
           <h2 className="text-2xl font-bold text-foreground">🔔 {t("notifications")}</h2>
         </div>
         <div className="flex gap-2 flex-wrap">
-          <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>
-            <DialogTrigger asChild><Button variant="outline" size="sm" aria-label={t("notificationSettings")}><Settings className="w-4 h-4" /></Button></DialogTrigger>
-            <DialogContent className="sm:max-w-md">
-              <DialogHeader><DialogTitle>{t("notificationSettings")}</DialogTitle></DialogHeader>
-              <div className="flex items-center justify-between p-4 bg-muted/30 rounded-lg">
-                <div className="flex items-center gap-3"><Flame className={`w-5 h-5 ${notificationsEnabled ? "text-[#E5BB70]" : "text-muted-foreground"}`} /><div><p className="font-medium text-foreground">{t("enableNotifications")}</p><p className="text-sm text-muted-foreground">{notificationsEnabled ? t("youWillReceiveNotifications") : t("notificationsDisabledMsg")}</p></div></div>
-                <Switch checked={notificationsEnabled} onCheckedChange={toggleNotifications} />
-              </div>
-            </DialogContent>
-          </Dialog>
           {unreadCount > 0 && <Button variant="outline" size="sm" onClick={markAllAsRead}>{t("markAllRead")}</Button>}
           {notifications.filter(n => n.is_read).length > 0 && <Button variant="outline" size="sm" onClick={deleteAllRead} className="text-destructive hover:text-destructive"><Trash2 className="w-4 h-4 mr-1" />{t("deleteRead")}</Button>}
         </div>
       </div>
       <PushToggle lang={language} />
-      {!notificationsEnabled && <Card className="p-4 bg-muted/30 border-dashed"><div className="flex items-center gap-3"><Flame className="w-5 h-5 text-muted-foreground" /><p className="text-muted-foreground">{t("enableInSettings")}</p></div></Card>}
       {notifications.length === 0 ? <div className="text-center p-12 space-y-4"><Flame className="w-20 h-20 text-muted-foreground/30 mx-auto mb-4" /><p className="text-muted-foreground text-lg">{t("noNotificationsYet")}</p></div> : (
         <div className="space-y-3">
           {notifications.map((notification) => (

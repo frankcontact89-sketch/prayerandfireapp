@@ -54,7 +54,7 @@ export function ReadingPlansScreen({ onBack, language, onOpenPlan }: Props) {
     return (
       <SimpleScreen title={title} icon={<CalendarDays className="w-6 h-6" />} onBack={onBack}>
         <div className="text-zinc-400 text-center py-10">
-          {L(language, "No reading plans yet. Check back soon.", "Aún no hay planes de lectura. Vuelve pronto.", "Ainda não há planos de leitura. Volte em breve.")}
+          {L(language, "No reading plans are available.", "No hay planes de lectura disponibles.", "Não há planos de leitura disponíveis.")}
         </div>
       </SimpleScreen>
     );
@@ -65,12 +65,6 @@ export function ReadingPlansScreen({ onBack, language, onOpenPlan }: Props) {
       title={title}
       icon={<CalendarDays className="w-6 h-6" />}
       onBack={onBack}
-      subtitle={L(
-        language,
-        "Follow a structured plan to grow in Scripture.",
-        "Sigue un plan estructurado para crecer en la Escritura.",
-        "Siga um plano estruturado para crescer nas Escrituras."
-      )}
     >
       <div className="space-y-3">
         {plans.map((p) => {

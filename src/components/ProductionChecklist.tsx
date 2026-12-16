@@ -56,7 +56,6 @@ const checklist: ChecklistItem[] = [
       { name: "My Courses section", completed: true },
       { name: "Locked content if not purchased", completed: true },
       { name: "Unlock after purchase verification", completed: true },
-      { name: "Placeholder lessons (Coming Soon)", completed: true },
     ],
   },
   {
@@ -120,9 +119,7 @@ const checklist: ChecklistItem[] = [
     items: [
       { name: "App name: Prayer & Fire", completed: true },
       { name: "Category: Lifestyle / Education", completed: true },
-      { name: "App description placeholder", completed: true, notes: "Ready for submission" },
       { name: "Privacy policy accessible", completed: true },
-      { name: "Download button disabled (Coming Soon)", completed: true },
     ],
   },
 ];
