@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import QRCode from "qrcode";
 import { supabase } from "@/integrations/supabase/client";
+import { confirmOwnerPassword } from "@/lib/admin-authenticator-reauth.mjs";
 import { PASSWORD_RECOVERY_URL } from "@/lib/password-recovery";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -21,6 +22,7 @@ export function AdminAuthenticatorSetup({ language, owner, onVerifiedOwner }: {
   const [keyVisible, setKeyVisible] = useState(false);
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
+  const [passwordRejected, setPasswordRejected] = useState(false);
   const [status, setStatus] = useState<"verified" | "existing" | "multiple" | "error" | "signIn">();
   const pending = useRef(false);
   const operation = useRef(0);
@@ -44,13 +46,20 @@ export function AdminAuthenticatorSetup({ language, owner, onVerifiedOwner }: {
     };
   }, [owner, onVerifiedOwner]);
 
-  async function act() {
+  async function act(password?: string) {
     if (pending.current || document.hidden || (draft && !/^\d{6}$/.test(code))) return;
     const turn = ++operation.current;
     pending.current = true;
     setBusy(true);
     setStatus(undefined);
+    setPasswordRejected(false);
     try {
+      if (password !== undefined) {
+        const current = () => turn === operation.current && !document.hidden;
+        const sameOwner = await confirmOwnerPassword(supabase.auth, owner, password, current);
+        if (!current()) return;
+        if (!sameOwner) { setPasswordRejected(true); setStatus("signIn"); return; }
+      }
       const { data: identity, error: identityError } = await supabase.auth.getUser();
       if (turn !== operation.current) return;
       if (identityError || identity.user?.id !== owner) throw Error();
@@ -89,7 +98,10 @@ export function AdminAuthenticatorSetup({ language, owner, onVerifiedOwner }: {
         if (turn === operation.current && qr) setDraft({ id: data.id, key: data.totp.secret, qr });
       }
     } catch {
-      if (turn === operation.current) setStatus("error");
+      if (turn === operation.current) {
+        if (password !== undefined) { setPasswordRejected(true); setStatus("signIn"); }
+        else setStatus("error");
+      }
     } finally {
       pending.current = false;
       setBusy(false);
@@ -98,7 +110,7 @@ export function AdminAuthenticatorSetup({ language, owner, onVerifiedOwner }: {
   }
 
   return <div className="space-y-3">
-    {!draft && status !== "verified" && status !== "existing" && status !== "multiple" &&
+    {!draft && status !== "verified" && status !== "existing" && status !== "multiple" && status !== "signIn" &&
       <Button type="button" variant="outline" disabled={busy} onClick={() => void act()}>{t[0]}</Button>}
     {draft && <form className="space-y-3" onSubmit={event => { event.preventDefault(); void act(); }}>
       <p className="text-sm">{t[1]}</p>
@@ -111,14 +123,25 @@ export function AdminAuthenticatorSetup({ language, owner, onVerifiedOwner }: {
       <p className="text-sm text-muted-foreground">{t[10]}</p>
       <Button type="submit" disabled={busy || code.length !== 6}>{t[5]}</Button>
     </form>}
-    {status && <p role={status === "error" || status === "multiple" ? "alert" : "status"}>{status === "multiple"
+    {status && status !== "signIn" && <p role={status === "error" || status === "multiple" ? "alert" : "status"}>{status === "multiple"
       ? L("More than one authenticator is verified. Don’t remove any; request support before continuing.", "Hay más de un autenticador verificado. No elimines ninguno; solicita ayuda antes de continuar.", "Há mais de um autenticador verificado. Não remova nenhum; solicite ajuda antes de continuar.")
-      : t[status === "error" ? 7 : status === "verified" ? 6 : status === "signIn" ? 9 : 8]}</p>}
-    {status === "signIn" && <p className="text-sm">
-      {L("Forgot your password? Recover it before signing out. Then sign in and return here within five minutes.", "¿Olvidaste tu contraseña? Recupérala antes de cerrar sesión. Luego vuelve a entrar y regresa aquí en cinco minutos.", "Esqueceu a senha? Recupere-a antes de sair. Depois, entre e volte aqui em até cinco minutos.")}{" "}
-      <a className="font-semibold underline" href={PASSWORD_RECOVERY_URL} target="_blank" rel="noopener noreferrer">
+      : t[status === "error" ? 7 : status === "verified" ? 6 : 8]}</p>}
+    {status === "signIn" && <form className="space-y-3" onSubmit={event => {
+      event.preventDefault();
+      if (pending.current || document.hidden) return;
+      const form = event.currentTarget;
+      const password = new FormData(form).get("account-password");
+      form.reset();
+      if (typeof password === "string" && password) void act(password);
+    }}>
+      <p className="text-sm">{L("Confirm your current Prayer & Fire password for this account. This is not your six-digit PIN.", "Confirma la contraseña actual de esta cuenta de Prayer & Fire. No es tu PIN de seis dígitos.", "Confirme a senha atual desta conta do Prayer & Fire. Ela não é o PIN de seis dígitos.")}</p>
+      {passwordRejected && <p role="alert">{L("Could not confirm your password. Check your connection and try again.", "No pude confirmar tu contraseña. Comprueba tu conexión e inténtalo de nuevo.", "Não foi possível confirmar a senha. Verifique a conexão e tente novamente.")}</p>}
+      <label className="block text-sm" htmlFor={`${codeId}-password`}>{L("Account password", "Contraseña de la cuenta", "Senha da conta")}</label>
+      <Input id={`${codeId}-password`} name="account-password" type="password" autoComplete="current-password" required disabled={busy} />
+      <Button type="submit" disabled={busy}>{L("Confirm password", "Confirmar contraseña", "Confirmar senha")}</Button>
+      <a className="block text-sm font-semibold underline" href={PASSWORD_RECOVERY_URL} target="_blank" rel="noopener noreferrer">
         {L("Recover password", "Recuperar contraseña", "Recuperar senha")}
       </a>
-    </p>}
+    </form>}
   </div>;
 }
