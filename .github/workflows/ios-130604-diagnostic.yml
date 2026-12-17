@@ -1,0 +1,203 @@
+name: Prayer and Fire 130604 - simulator diagnosis only
+on:
+  push:
+    branches: [diagnostics/ios-130604-xcode]
+    paths: ['.github/workflows/ios-130604-diagnostic.yml']
+permissions:
+  contents: read
+concurrency:
+  group: pf-130604-single-simulator-diagnostic
+  cancel-in-progress: false
+env:
+  PF_FULL_RELEASE_CANDIDATE: 'true'
+  PF_PRAYERS_INTERNAL: 'false'
+  PF_UPLOADING: 'false'
+  APP_VERSION: '1.2'
+  BUILD_NUMBER: '130604'
+jobs:
+  simulator-diagnostic:
+    if: github.run_attempt == 1 && github.repository == 'frankcontact89-sketch/prayerandfireapp' && github.event.before == '70fc8f5e78598bc4a9826c7a7ec2c2c8cbe5c24f' && !github.event.created
+    runs-on: macos-15-intel
+    timeout-minutes: 35
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Select verified Xcode 26.3
+        run: |
+          set -euo pipefail
+          dir=/Applications/Xcode_26.3.app/Contents/Developer
+          test -d "$dir"
+          version_output=$(DEVELOPER_DIR="$dir" xcodebuild -version)
+          grep -qx 'Xcode 26.3' <<< "$version_output"
+          echo "DEVELOPER_DIR=$dir" >> "$GITHUB_ENV"
+
+
+      - name: Verify unchanged source candidate
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = '70fc8f5e78598bc4a9826c7a7ec2c2c8cbe5c24f'
+          test "$(git diff --name-only HEAD^ HEAD)" = '.github/workflows/ios-130604-diagnostic.yml'
+          test "$(git hash-object ios/App/App/AppDelegate.swift)" = '00efea4004c2e43e32dfe0e1081a1f1a44742ae3'
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies and build web app
+        run: |
+          set -euo pipefail
+          # Resolve the current package.json/lockfile drift in the isolated CI workspace.
+          # npm ci then installs exactly the resolved dependency tree.
+          mkdir -p "$RUNNER_TEMP/testflight-diagnostics"
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org/ 2>&1 | tee "$RUNNER_TEMP/testflight-diagnostics/npm-lock-resolution.log"
+          # Some committed lock entries point to Lovable's private npm proxy.
+          # Normalize those tarball URLs to the public npm registry before npm ci.
+          node - <<'NODE'
+          const fs = require('node:fs');
+          const path = 'package-lock.json';
+          const lock = JSON.parse(fs.readFileSync(path, 'utf8'));
+          let fixed = 0;
+          for (const [name, entry] of Object.entries(lock.packages ?? {})) {
+            if (!entry?.resolved?.includes('lovable-core-prod/sandbox-npm-cache/')) continue;
+            const pkgName = name.replace(/^node_modules\//, '');
+            if (!pkgName || !entry.version) continue;
+            const tarName = pkgName.split('/').pop();
+            entry.resolved = `https://registry.npmjs.org/${pkgName}/-/${tarName}-${entry.version}.tgz`;
+            fixed++;
+          }
+          fs.writeFileSync(path, JSON.stringify(lock, null, 2) + '\n');
+          console.log(`Normalized ${fixed} Lovable-proxy npm tarball URLs`);
+          NODE
+          # Reject remaining private tarball URLs before the clean installation.
+          if grep -q 'lovable-core-prod/sandbox-npm-cache/' package-lock.json; then
+            echo "::error::Private Lovable npm tarball URLs remain in package-lock.json"
+            exit 1
+          fi
+          npm ci --no-audit --no-fund --registry=https://registry.npmjs.org/ 2>&1 | tee "$RUNNER_TEMP/testflight-diagnostics/npm-ci.log"
+          # Ensure the resolved lockfile now matches the declared direct dependencies.
+          node - <<'NODE'
+          const fs = require('node:fs');
+          const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          const lock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8'));
+          const root = lock.packages?.[''] ?? {};
+          for (const section of ['dependencies', 'devDependencies']) {
+            for (const [name, spec] of Object.entries(pkg[section] ?? {})) {
+              if (root[section]?.[name] !== spec) {
+                throw new Error(`Lockfile mismatch for ${name}: package.json=${spec}, lock=${root[section]?.[name] ?? 'missing'}`);
+              }
+            }
+          }
+          console.log('All declared dependencies match the resolved lockfile.');
+          NODE
+          # Verify that Capacitor plugins are installed and compatible before the web/iOS build.
+          npm ls @capacitor/core @capacitor/ios @capacitor/camera @capacitor/push-notifications @capacitor/share --depth=0
+
+
+      - name: Build the existing web bundle without signing or network services
+        run: |
+          set -euo pipefail
+          export VITE_PF_AUTHENTICATED_GROUP_MEDIA=1 VITE_PF_PROTECTED_GROUP_MEDIA_READY=1
+          export VITE_PF_ADMIN_PIN_MODE=approved-ios VITE_PF_ADMIN_PIN_APPROVED=1 VITE_PF_ADMIN_PIN_ENROLLMENT=1
+          export VITE_PF_PRIVATE_INVITE_VERIFIED_RECEIVER=https://prayerandfire.org/invitation/
+          npm run build
+      - name: Sync Capacitor iOS assets and plugins
+        env:
+          CAP_DEV_SERVER: '0'
+        run: |
+          set -euo pipefail
+          npx cap sync ios 2>&1 | tee "$RUNNER_TEMP/testflight-diagnostics/capacitor-sync.log"
+          test -s ios/App/App/public/index.html || { echo "::error::Capacitor did not copy web entry point to iOS"; exit 1; }
+          test -d ios/App/App/public/assets || { echo "::error::Capacitor did not copy compiled web assets to iOS"; exit 1; }
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          p = Path("ios/App/App/capacitor.config.json")
+          d = json.loads(p.read_bytes())
+          if d.get("appId") != "com.frankcontact89.prayerandfiremobile" or d.get("server", {}).get("url"):
+              raise SystemExit("Unapproved bundle or remote WebView")
+          if os.environ["PF_FULL_RELEASE_CANDIDATE"] != "true":
+              d.setdefault("server", {})["hostname"] = "pf-audio-testflight.invalid"
+          elif d.get("server", {}).get("hostname", "localhost") != "localhost":
+              raise SystemExit("Full candidate cannot change the installed app's storage origin")
+          p.write_text(json.dumps(d))
+          PY
+
+      - name: Prepare official Prayer & Fire iOS icon
+        run: |
+          set -euo pipefail
+          ICON_SRC="public/prayer-fire-official-logo.webp"
+          ICON_OUT="ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png"
+          if [ ! -f "$ICON_SRC" ]; then
+            echo "::error::Official Prayer & Fire logo asset is missing. Refusing to use generic placeholder."
+            exit 1
+          fi
+          ICON_WIDTH=$(sips -g pixelWidth "$ICON_SRC" | awk '/pixelWidth/{print $2}')
+          ICON_HEIGHT=$(sips -g pixelHeight "$ICON_SRC" | awk '/pixelHeight/{print $2}')
+          if [ "$ICON_WIDTH" != "$ICON_HEIGHT" ]; then
+            echo "::error::Official iOS artwork must be square; got ${ICON_WIDTH}x${ICON_HEIGHT}"
+            exit 1
+          fi
+          if [ "$ICON_WIDTH" -lt 1024 ]; then
+            echo "::warning::Official logo source is ${ICON_WIDTH}px; scaling the SAME official artwork to 1024px for TestFlight. Replace source with high-resolution master before production release."
+          fi
+          sips -s format png "$ICON_SRC" --out "$RUNNER_TEMP/pf-official.png" >/dev/null
+          sips -z 1024 1024 "$RUNNER_TEMP/pf-official.png" --out "$ICON_OUT" >/dev/null
+          test "$(sips -g pixelWidth "$ICON_OUT" | awk '/pixelWidth/{print $2}')" = "1024"
+          test "$(sips -g pixelHeight "$ICON_OUT" | awk '/pixelHeight/{print $2}')" = "1024"
+          # Fail before signing if the asset catalog references a different icon file.
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          catalog = Path("ios/App/App/Assets.xcassets/AppIcon.appiconset")
+          entries = json.loads((catalog / "Contents.json").read_text())["images"]
+          assert any(e.get("filename") == "AppIcon-512@2x.png" for e in entries), "AppIcon catalog does not reference generated icon"
+          assert (catalog / "AppIcon-512@2x.png").stat().st_size > 0, "Generated AppIcon is empty"
+          PY
+          echo "Official Prayer & Fire artwork installed as AppIcon"
+
+
+      - name: Run the single unsigned iOS Simulator diagnostic
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/pf-xcode"
+          mkdir -p "$d"
+          sim_devices=$(xcrun simctl list devices available)
+          UDID=$(awk -F '[()]' '/iPhone/{print $2; exit}' <<< "$sim_devices")
+          test -n "$UDID"
+          set +e
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
+            -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath "$RUNNER_TEMP/sim-derived" \
+            -resultBundlePath "$d/simulator.xcresult" CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION=130604 build > "$d/xcodebuild.log" 2>&1
+          code=$?
+          set -e
+          printf '%s\n' "$code" > "$d/exit-code.txt"
+          if [ -d "$d/simulator.xcresult" ]; then
+            xcrun xcresulttool get build-results --path "$d/simulator.xcresult" > "$d/build-results.json" 2> "$d/xcresult-errors.txt" || true
+            if ! test -s "$d/build-results.json"; then
+              xcrun xcresulttool get object --legacy --format json --path "$d/simulator.xcresult" >> "$d/build-results.json" 2>> "$d/xcresult-errors.txt" || true
+            fi
+          fi
+          echo "xcodebuild exit: $code"
+          grep -inE -C 3 '(^|[[:space:]])(fatal )?error:|failed to (build|compile)|BUILD FAILED|signal [0-9]' "$d/xcodebuild.log" | cut -c1-600 | tail -n 200 || true
+          if [ "$code" -ne 0 ]; then
+            tail -n 45 "$d/xcodebuild.log" | cut -c1-600
+          fi
+          exit "$code"
+
+      - name: Preserve Xcode logs and issue details
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pf-130604-xcode-simulator-diagnostic
+          path: |
+            ${{ runner.temp }}/pf-xcode/xcodebuild.log
+            ${{ runner.temp }}/pf-xcode/exit-code.txt
+            ${{ runner.temp }}/pf-xcode/build-results.json
+            ${{ runner.temp }}/pf-xcode/xcresult-errors.txt
+          if-no-files-found: warn
+          retention-days: 3
