@@ -1,3 +1,4 @@
+import { useAppLanguage } from "@/lib/app-language";
 import { useAdminRefresh, useRegisterAdminRefresh } from "./adminRefresh";
 import React, { useState, useEffect, useRef } from "react";
 import { supabase } from "@/integrations/supabase/client";
@@ -28,6 +29,8 @@ const LINK_TYPES = [
 ];
 
 export function AdminCourses({ t }: { t: (en: string, es: string, pt: string) => string }) {
+  const { language } = useAppLanguage();
+  const actionFailed = language === "es" ? "No se pudo completar la acción. Inténtalo de nuevo." : language === "pt" ? "Não foi possível concluir a ação. Tente novamente." : "Could not complete the action. Try again.";
   const [courses, setCourses] = useState<Course[]>([]);
   const [loading, setLoading] = useState(true);
   const [open, setOpen] = useState(false);
@@ -55,7 +58,7 @@ export function AdminCourses({ t }: { t: (en: string, es: string, pt: string) =>
       .from("courses")
       .select("*")
       .order("order_index", { ascending: true });
-    if (error) toast({ title: "Error", description: error.message, variant: "destructive" });
+    if (error) toast({ title: "Error", description: actionFailed, variant: "destructive" });
     else setCourses((data as Course[]) || []);
     setLoading(false);
   };
@@ -83,7 +86,7 @@ export function AdminCourses({ t }: { t: (en: string, es: string, pt: string) =>
       setForm({ ...form, image_url: publicUrl });
       toast({ title: t("Image uploaded", "Imagen subida", "Imagem enviada") });
     } catch (err: any) {
-      toast({ title: "Error", description: err.message, variant: "destructive" });
+      toast({ title: "Error", description: actionFailed, variant: "destructive" });
     } finally {
       setUploading(false);
     }
@@ -110,7 +113,7 @@ export function AdminCourses({ t }: { t: (en: string, es: string, pt: string) =>
       ? await supabase.from("courses").update(payload).eq("id", editing.id)
       : await supabase.from("courses").insert([payload]);
     if (error) {
-      toast({ title: "Error", description: error.message, variant: "destructive" });
+      toast({ title: "Error", description: actionFailed, variant: "destructive" });
     } else {
       toast({ title: editing ? t("Course updated", "Curso actualizado", "Curso atualizado") : t("Course added", "Curso agregado", "Curso adicionado") });
       setOpen(false); setEditing(null); setForm(empty); fetchCourses(true);
@@ -120,7 +123,7 @@ export function AdminCourses({ t }: { t: (en: string, es: string, pt: string) =>
   const handleDelete = async (id: string) => {
     if (!confirm(t("Delete this course?", "¿Eliminar este curso?", "Excluir este curso?"))) return;
     const { error } = await supabase.from("courses").delete().eq("id", id);
-    if (error) toast({ title: "Error", description: error.message, variant: "destructive" });
+    if (error) toast({ title: "Error", description: actionFailed, variant: "destructive" });
     else { toast({ title: t("Deleted", "Eliminado", "Excluído") }); fetchCourses(true); }
   };
 

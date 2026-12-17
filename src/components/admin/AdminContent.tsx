@@ -1,3 +1,4 @@
+import { useAppLanguage } from "@/lib/app-language";
 import { useAdminRefresh, useRegisterAdminRefresh } from "./adminRefresh";
 import React, { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
@@ -16,6 +17,8 @@ interface ContentRow {
 }
 
 export function AdminContent({ t }: { t: (en: string, es: string, pt: string) => string }) {
+  const { language } = useAppLanguage();
+  const actionFailed = language === "es" ? "No se pudo completar la acción. Inténtalo de nuevo." : language === "pt" ? "Não foi possível concluir a ação. Tente novamente." : "Could not complete the action. Try again.";
   const [rows, setRows] = useState<ContentRow[]>([]);
   const [drafts, setDrafts] = useState<Record<string, Partial<ContentRow>>>({});
   const [loading, setLoading] = useState(true);
@@ -27,7 +30,7 @@ export function AdminContent({ t }: { t: (en: string, es: string, pt: string) =>
   const { run: readForRefresh, afterWrite } = useAdminRefresh();
   const loadSnapshot = async () => {
     const { data, error } = await supabase.from("app_content").select("*").order("key");
-    if (error) toast({ title: "Error", description: error.message, variant: "destructive" });
+    if (error) toast({ title: "Error", description: actionFailed, variant: "destructive" });
     else setRows((data as ContentRow[]) || []);
     setLoading(false);
   };
@@ -47,7 +50,7 @@ export function AdminContent({ t }: { t: (en: string, es: string, pt: string) =>
       value_pt: draft.value_pt ?? row.value_pt,
     }).eq("id", row.id);
     setSavingId(null);
-    if (error) toast({ title: "Error", description: error.message, variant: "destructive" });
+    if (error) toast({ title: "Error", description: actionFailed, variant: "destructive" });
     else { toast({ title: t("Saved", "Guardado", "Salvo") }); fetch(true); setDrafts((d) => { const n = { ...d }; delete n[row.id]; return n; }); }
   };
 

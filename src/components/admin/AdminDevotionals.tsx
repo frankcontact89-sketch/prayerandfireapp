@@ -1,3 +1,4 @@
+import { useAppLanguage } from "@/lib/app-language";
 import { useAdminRefresh, useRegisterAdminRefresh } from "./adminRefresh";
 import React, { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
@@ -18,6 +19,8 @@ function today() {
 }
 
 export function AdminDevotionals() {
+  const { language } = useAppLanguage();
+  const actionFailed = language === "es" ? "No se pudo completar la acción. Inténtalo de nuevo." : language === "pt" ? "Não foi possível concluir a ação. Tente novamente." : "Could not complete the action. Try again.";
   const [rows, setRows] = useState<any[]>([]);
   const [drafts, setDrafts] = useState<Record<string, any>>({});
   const [loading, setLoading] = useState(true);
@@ -44,7 +47,7 @@ export function AdminDevotionals() {
       title_en: "New Devotional",
       is_published: false,
     }).select().single();
-    if (error) return toast({ title: "Error", description: error.message, variant: "destructive" });
+    if (error) return toast({ title: "Error", description: actionFailed, variant: "destructive" });
     setRows((r) => [data, ...r]);
   };
 
@@ -54,7 +57,7 @@ export function AdminDevotionals() {
     setSavingId(row.id);
     const { error } = await supabase.from("devotionals").update(d).eq("id", row.id);
     setSavingId(null);
-    if (error) return toast({ title: "Error", description: error.message, variant: "destructive" });
+    if (error) return toast({ title: "Error", description: actionFailed, variant: "destructive" });
     toast({ title: "Saved" });
     setDrafts((x) => { const n = { ...x }; delete n[row.id]; return n; });
     fetchRows(true);

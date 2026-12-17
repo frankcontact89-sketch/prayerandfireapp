@@ -135,6 +135,7 @@ test("English → Spanish → Portuguese → English retains QA profile, groups,
         user, profiles: [profile, ...(url.searchParams.get("id")?.includes(guest) ? [{ id: guest, username: "Fixture speaker", avatar_url: "/prayer-fire-official-logo.webp" }] : [])],
         community_group_members: [{ group_id: gid, user_id: uid, role: "admin" }, ...(url.searchParams.has("group_id") ? [{group_id: gid, user_id: guest, role: "member"}] : [])],
         community_groups: [group],
+        community_admins: [{user_id:uid,role:"owner",can_create_groups:false}],
         community_group_inbox_summaries: [{ group_id: gid, member_count: 2, unread_count: 0 }],
         community_can_create_group: false,
         prayer_room_controls: { admin: false, moderator: false, removed_users: [] },
@@ -153,7 +154,7 @@ test("English → Spanish → Portuguese → English retains QA profile, groups,
         const record = route.request().postDataJSON();
         assert.equal(record.group_id, gid);
         assert.equal(record.sender_id, uid);
-        const message = { ...record, id: "30000000-0000-4000-8000-000000000001", created_at: new Date().toISOString() };
+        const message = { ...record, created_at: new Date().toISOString() };
         chat.push(message);
         // Confirm REST but deliberately do not emit the Realtime notification.
         return route.fulfill({ status: 201, headers, json: { id: message.id } });
@@ -291,9 +292,7 @@ test("English → Spanish → Portuguese → English retains QA profile, groups,
     assert.equal(notices.length,noticesBeforeRetry);
     await button("Leave call for me").click();
     await button("Home").click();
-    await button("Community").click();
-    await shown(page.getByText("QA Stable Group",{exact:true}));
-    await page.getByRole("button", { name: /24h|Prayer Room/i }).first().click({ timeout: 4000 });
+    await button("24-hour Prayer Room").click();
     await button("Start prayer call").click();
     await shown(page.getByText("Prayer in progress", { exact: true }));
     await button("Minimize call").click();

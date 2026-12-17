@@ -1,3 +1,4 @@
+import { useAppLanguage } from "@/lib/app-language";
 import { useAdminRefresh, useRegisterAdminRefresh } from "./adminRefresh";
 import React, { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
@@ -19,6 +20,8 @@ interface Verse {
 }
 
 export function AdminVerses({ t }: { t: (en: string, es: string, pt: string) => string }) {
+  const { language } = useAppLanguage();
+  const actionFailed = language === "es" ? "No se pudo completar la acción. Inténtalo de nuevo." : language === "pt" ? "Não foi possível concluir a ação. Tente novamente." : "Could not complete the action. Try again.";
   const [verses, setVerses] = useState<Verse[]>([]);
   const [loading, setLoading] = useState(true);
   const [open, setOpen] = useState(false);
@@ -32,7 +35,7 @@ export function AdminVerses({ t }: { t: (en: string, es: string, pt: string) => 
   const { run: readForRefresh, afterWrite } = useAdminRefresh();
   const loadSnapshot = async () => {
     const { data, error } = await supabase.from("verses").select("*").order("order_index");
-    if (error) toast({ title: "Error", description: error.message, variant: "destructive" });
+    if (error) toast({ title: "Error", description: actionFailed, variant: "destructive" });
     else setVerses((data as Verse[]) || []);
     setLoading(false);
   };
@@ -49,14 +52,14 @@ export function AdminVerses({ t }: { t: (en: string, es: string, pt: string) => 
     const { error } = editing
       ? await supabase.from("verses").update(payload).eq("id", editing.id)
       : await supabase.from("verses").insert([payload]);
-    if (error) toast({ title: "Error", description: error.message, variant: "destructive" });
+    if (error) toast({ title: "Error", description: actionFailed, variant: "destructive" });
     else { toast({ title: editing ? t("Updated", "Actualizado", "Atualizado") : t("Added", "Agregado", "Adicionado") }); setOpen(false); setEditing(null); setForm(empty); fetch(true); }
   };
 
   const del = async (id: string) => {
     if (!confirm(t("Delete this verse?", "¿Eliminar este versículo?", "Excluir este versículo?"))) return;
     const { error } = await supabase.from("verses").delete().eq("id", id);
-    if (error) toast({ title: "Error", description: error.message, variant: "destructive" });
+    if (error) toast({ title: "Error", description: actionFailed, variant: "destructive" });
     else { toast({ title: t("Deleted", "Eliminado", "Excluído") }); fetch(true); }
   };
 

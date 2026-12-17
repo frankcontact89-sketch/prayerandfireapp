@@ -170,32 +170,34 @@ export function AdminEvents() {
   const fetchAttendees = async (eventId: string, eventTitle: string) => {
     setSelectedEventTitle(eventTitle);
     
-    const { data: rsvps, error } = await supabase
-      .from("event_rsvps")
-      .select("id, user_id, created_at")
-      .eq("event_id", eventId);
-
+    const { data, error } = await supabase.rpc("admin_event_attendee_profiles", { p_event_id: eventId });
+    // Before the database migration, keep the roster usable without asking
+    // the broadly readable profile endpoint for private email.
+    if (error?.code === "PGRST202" || error?.code === "42883") {
+      const { data: rsvps, error: readError } = await supabase.from("event_rsvps")
+        .select("id,user_id,created_at").eq("event_id", eventId);
+      if (!readError) {
+        const ids = [...new Set((rsvps ?? []).map(rsvp => rsvp.user_id))];
+        const {data: names} = ids.length
+          ? await supabase.from("profiles").select("id,username").in("id", ids)
+          : {data: []};
+        const labels = new Map((names ?? []).map(person => [person.id, person.username]));
+        setSelectedEventAttendees((rsvps ?? []).map(rsvp => ({
+          ...rsvp, profile: {username: labels.get(rsvp.user_id) ?? "", email: ""},
+        })));
+        setAttendeesDialogOpen(true);
+        return;
+      }
+    }
     if (error) {
       toast({ title: t("Could not load attendees", "No se pudieron cargar los asistentes", "Não foi possível carregar os participantes"), variant: "destructive" });
       return;
     }
 
-    // Fetch profiles for each RSVP
-    const attendeesWithProfiles: Attendee[] = [];
-    for (const rsvp of rsvps || []) {
-      const { data: profile } = await supabase
-        .from("profiles")
-        .select("username, email")
-        .eq("id", rsvp.user_id)
-        .maybeSingle();
-      
-      attendeesWithProfiles.push({
-        ...rsvp,
-        profile: profile || undefined
-      });
-    }
-
-    setSelectedEventAttendees(attendeesWithProfiles);
+    setSelectedEventAttendees((data ?? []).map(({username, email, ...rsvp}) => ({
+      ...rsvp,
+      profile: username != null || email != null ? {username: username ?? "", email: email ?? ""} : undefined,
+    })));
     setAttendeesDialogOpen(true);
   };
 

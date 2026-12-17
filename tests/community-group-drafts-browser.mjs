@@ -45,7 +45,7 @@ test("group navigation keeps draft text in its own group and clears only the con
         const record = route.request().postDataJSON();
         writes.push(record);
         if (writes.length === 1) await delayedSend;
-        const id = `30000000-0000-4000-8000-00000000000${writes.length + 1}`;
+        const { id } = record; // PostgreSQL returns the submitted id for an idempotent send.
         messages.push({ ...record, id, created_at: new Date().toISOString() });
         return route.fulfill({ status: 201, headers, json: { id } });
       }

@@ -2,6 +2,12 @@ import {useEffect,useRef,useState} from "react";
 import {Share} from "@capacitor/share";
 import {supabase} from "@/integrations/supabase/client";
 import {useAppLanguage} from "@/lib/app-language";
+import {resolvePrivateInviteReceiver} from "./privateInviteOrigin";
+
+export function isMissingMembershipRpc(error:unknown):boolean {
+ if(typeof error!=="object"||error===null||!("code" in error))return false;
+ return error.code==="PGRST202"||error.code==="42883";
+}
 
 const db=supabase as unknown as {rpc(name:string,args:Record<string,unknown>):PromiseLike<{data:unknown;error:unknown}>};
 const key="pf.private-group-invitation";
@@ -26,8 +32,10 @@ export function PrivateGroupInviteAdmin({group,language,onChanged}:{
  const [prepared,setPrepared]=useState<string>();
  const [preparing,setPreparing]=useState(false);
  const working=useRef(false);
- const [message,setMessage]=useState<"error"|"approved"|"revoked"|"copied"|null>(null);
+ const [message,setMessage]=useState<"error"|"not-configured"|"approved"|"revoked"|"copied"|null>(null);
  const active=useRef(false);
+ const inviteReceiver=import.meta.env.VITE_PF_ISOLATED_STAGE==="1"?new URL("/",window.location.origin).href:
+  resolvePrivateInviteReceiver(import.meta.env.VITE_PF_PRIVATE_INVITE_VERIFIED_RECEIVER);
  useEffect(()=>{active.current=true;return()=>{active.current=false;};},[]);
  const refresh=async()=>{
   const resp=await db.rpc("community_private_invite_inbox",{p_group:group});
@@ -41,11 +49,12 @@ export function PrivateGroupInviteAdmin({group,language,onChanged}:{
   finally{working.current=false;if(active.current)setPreparing(false);}
  };
  const issue=()=>task(async()=>{
+  if(!inviteReceiver){if(active.current)setMessage("not-configured");return;}
   const resp=await db.rpc("community_private_invite_issue",{p_group:group});
   const result=row(resp.data);
+  if(isMissingMembershipRpc(resp.error)){if(active.current)setMessage("not-configured");return;}
   if(resp.error||!validId(result.token))throw Error("unavailable");
-  const base=import.meta.env.VITE_PF_ISOLATED_STAGE==="1"?window.location.origin:"https://prayerandfire.app";
-  const url=new URL("/",base);url.hash="group-invite="+result.token;
+  const url=new URL(inviteReceiver);url.hash="group-invite="+result.token;
   if(active.current)setPrepared(url.href);
   await refresh();
  });
@@ -71,7 +80,7 @@ export function PrivateGroupInviteAdmin({group,language,onChanged}:{
   setOpen(!open);if(!open)void task(refresh);
  }}>{L("Private invitation links","Enlaces privados de invitación","Links privados de convite")}</button>
  {open&&<div className="mt-3 space-y-3">
- <button type="button" className={button} onClick={()=>void issue()} disabled={preparing}>{L("Create single-use link","Crear enlace de un solo uso","Criar link de uso único")}</button>
+ {inviteReceiver?<button type="button" className={button} onClick={()=>void issue()} disabled={preparing}>{L("Create single-use link","Crear enlace de un solo uso","Criar link de uso único")}</button>:<p className="text-sm text-muted-foreground">{L("Private links aren’t available right now.","Los enlaces privados no están disponibles en este momento.","Os links privados não estão disponíveis no momento.")}</p>}
  {prepared&&<button type="button" className={button} onClick={()=>void share()}>{L("Share private link","Compartir enlace privado","Compartilhar link privado")}</button>}
  {requests.map(r=><div key={String(r.id)} className="rounded-xl border border-border bg-card p-3">
   {trustedPhoto(r.claimant_avatar)&&<img alt="" src={trustedPhoto(r.claimant_avatar)!} className="mb-2 h-10 w-10 rounded-full object-cover"/>}
@@ -85,7 +94,7 @@ export function PrivateGroupInviteAdmin({group,language,onChanged}:{
   </div>
  </div>)}
  <button type="button" className={button} onClick={()=>void task(refresh)} disabled={preparing}>{L("Refresh requests","Actualizar solicitudes","Atualizar solicitações")}</button>
- {message&&<p role={message==="error"?"alert":"status"} className="text-sm">{message==="error"?L("Could not complete the request.","No se pudo completar la solicitud.","Não foi possível concluir a solicitação."):message==="approved"?L("Account approved.","Cuenta aprobada.","Conta aprovada."):message==="revoked"?L("Link cancelled.","Enlace cancelado.","Link cancelado."):L("Link copied.","Enlace copiado.","Link copiado.")}</p>}
+ {message&&<p role={message==="error"||message==="not-configured"?"alert":"status"} className="text-sm">{message==="not-configured"?L("Private invitation links are not available right now.","Los enlaces privados de invitación no están disponibles en este momento.","Os links privados de convite não estão disponíveis no momento."):message==="error"?L("Could not complete the request.","No se pudo completar la solicitud.","Não foi possível concluir a solicitação."):message==="approved"?L("Account approved.","Cuenta aprobada.","Conta aprovada."):message==="revoked"?L("Link cancelled.","Enlace cancelado.","Link cancelado."):L("Link copied.","Enlace copiado.","Link copiado.")}</p>}
  </div>}
  </section>;
 }

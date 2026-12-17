@@ -1,3 +1,4 @@
+import { useAppLanguage } from "@/lib/app-language";
 import { useAdminRefresh, useRegisterAdminRefresh } from "./adminRefresh";
 import React, { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
@@ -15,6 +16,8 @@ const CATEGORIES = [
 ] as const;
 
 export function AdminLibrary() {
+  const { language } = useAppLanguage();
+  const actionFailed = language === "es" ? "No se pudo completar la acción. Inténtalo de nuevo." : language === "pt" ? "Não foi possível concluir a ação. Tente novamente." : "Could not complete the action. Try again.";
   const [rows, setRows] = useState<any[]>([]);
   const [drafts, setDrafts] = useState<Record<string, any>>({});
   const [loading, setLoading] = useState(true);
@@ -40,14 +43,14 @@ export function AdminLibrary() {
     const { error, data } = await supabase.from("library_articles").insert({
       slug, category: "articles" as any, title_en: "New Article", is_published: false,
     }).select().single();
-    if (error) return toast({ title: "Error", description: error.message, variant: "destructive" });
+    if (error) return toast({ title: "Error", description: actionFailed, variant: "destructive" });
     setRows((r) => [data, ...r]);
   };
 
   const save = async (row: any) => {
     const d = drafts[row.id]; if (!d) return;
     const { error } = await supabase.from("library_articles").update(d).eq("id", row.id);
-    if (error) return toast({ title: "Error", description: error.message, variant: "destructive" });
+    if (error) return toast({ title: "Error", description: actionFailed, variant: "destructive" });
     toast({ title: "Saved" });
     setDrafts((x) => { const n = { ...x }; delete n[row.id]; return n; });
     fetchRows(true);

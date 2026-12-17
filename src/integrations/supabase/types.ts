@@ -1660,6 +1660,11 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      pf_admin_lock_current_session: { Args: Record<PropertyKey, never>; Returns: boolean }
+      admin_event_attendee_profiles: {
+        Args: { p_event_id: string }
+        Returns: { id: string; user_id: string; created_at: string; username: string | null; email: string | null }[]
+      }
       community_can_create_group: { Args: Record<string, never>; Returns: boolean }
       community_create_group: { Args: { _id: string; _name: string; _description: string; _avatar: string | null; _members: string[] }; Returns: string }
       community_find_contacts: { Args: { _query: string }; Returns: { id: string; username: string | null; avatar_url: string | null }[] }

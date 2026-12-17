@@ -1,3 +1,5 @@
+import { IsolatedAdminPinPanel } from "@/components/admin/IsolatedAdminPinPanel";
+import { useIsolatedAdminPinPanel } from "@/lib/admin-pin-isolated";
 import { usePrayerCall } from "@/components/community/usePrayerCall";
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { useNavigate } from "react-router-dom";
@@ -668,7 +670,7 @@ export default function Index() {
 
       <div
         ref={contentScrollRef}
-        className={`flex-1 min-h-0 overflow-y-auto bg-background ${page === "bible" ? "pt-0" : "pt-3"}`}
+        className={`flex-1 min-h-0 overflow-y-auto bg-background ${page === "bible" || page === "abba-academy" ? "pt-0" : "pt-3"}`}
         style={{ WebkitOverflowScrolling: "touch", overscrollBehavior: "contain" }}
       >
         {page === "home" && <HomeScreen t={t} language={language} onOpenPrayerRoom={() => navigate("/community", { state: { openGeneralPrayerPrompt: true } })} />}
@@ -699,7 +701,7 @@ export default function Index() {
             language={language}
             setLanguage={() => setShowLanguages(true)}
             userName={userName}
-            userEmail={user?.email || ""}
+            accountId={user?.id}
             canOpenAdmin={adminAccess.isAdmin}
             onAdminClick={() => { if (adminAccess.isAdmin) setPage("admin"); }}
             onNotificationsClick={openNotifications}
@@ -732,7 +734,9 @@ export default function Index() {
           />
         )}
         {page === "events" && <EventsScreen t={t} onBack={() => setPage(eventsOrigin)} />}
-        {page === "admin" && <AdminPanel t={t} {...adminAccess} onBack={() => setPage("settings")} />}
+        {page === "admin" && (useIsolatedAdminPinPanel
+          ? <IsolatedAdminPinPanel key={user?.id} activeUserId={user?.id} t={t} {...adminAccess} onBack={() => setPage("settings")} />
+          : <AdminPanel t={t} {...adminAccess} onBack={() => setPage("settings")} />)}
         {page === "notifications" && <NotificationsScreen t={t} onBack={() => setPage("settings")} />}
         {page === "legal" && <LegalCenter t={t} onBack={() => setPage("settings")} />}
 

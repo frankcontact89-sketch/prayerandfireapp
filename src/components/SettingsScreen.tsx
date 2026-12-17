@@ -21,7 +21,7 @@ interface SettingsScreenProps {
   language: string;
   setLanguage: () => void;
   userName: string;
-  userEmail: string;
+  accountId?: string;
   onAdminClick: () => void;
   canOpenAdmin: boolean;
   onNotificationsClick: () => void;
@@ -42,7 +42,7 @@ export function SettingsScreen({
   onLegalClick,
   onSignOut,
   userName,
-  userEmail,
+  accountId,
   onProfileUpdated,
   isGuest,
 }: SettingsScreenProps) {
@@ -58,6 +58,7 @@ export function SettingsScreen({
   const [phoneDiscoverable, setPhoneDiscoverable] = useState(false);
   const [phonePanelOpen, setPhonePanelOpen] = useState(false);
   const [countryCode, setCountryCode] = useState(DEFAULT_COUNTRY_CODE);
+  const [ownEmail, setOwnEmail] = useState<{ id: string; value: string }>();
   const [userId, setUserId] = useState<string | null>(null);
   const [profileLoadFailed, setProfileLoadFailed] = useState(false);
   const [profileLoadAttempt, setProfileLoadAttempt] = useState(0);
@@ -71,16 +72,18 @@ export function SettingsScreen({
     setProfileReady(false);
     setProfileLoadFailed(false);
     setUserId(null);
+    setOwnEmail(undefined);
     persistedPhone.current = null;
-    if (isGuest) return;
+    if (isGuest || !accountId) return;
     (async () => {
       try {
         const { data: { user }, error: sessionError } = await supabase.auth.getUser();
         if (cancelled) return;
-        if (sessionError || !user) throw sessionError ?? new Error("No authenticated session");
+        if (sessionError || !user || user.id !== accountId) throw sessionError ?? new Error("No authenticated session");
+        if (user.email) setOwnEmail({ id: user.id, value: user.email });
         const { data: profile, error: profileError } = await supabase
           .from("profiles")
-          .select("username, avatar_url, email")
+          .select("username, avatar_url")
           .eq("id", user.id)
           .maybeSingle();
 
@@ -93,9 +96,9 @@ export function SettingsScreen({
             .insert({
               id: user.id,
               username: user.email?.split("@")[0] || userName || "",
-              email: user.email || userEmail || "",
+              email: user.email || "",
             })
-            .select("username, avatar_url, email")
+            .select("username, avatar_url")
             .single();
           if (insertError) throw insertError;
           currentProfile = inserted;
@@ -124,7 +127,7 @@ export function SettingsScreen({
       }
     })();
     return () => { cancelled = true; };
-  }, [userEmail, userName, onProfileUpdated, isGuest, profileLoadAttempt]);
+  }, [accountId, userName, onProfileUpdated, isGuest, profileLoadAttempt]);
 
   const uploadAvatar = async (file: File) => {
     if (!userId || !file) return;
@@ -424,6 +427,10 @@ export function SettingsScreen({
                 disabled={savingProfile || !profileReady}
                 className="mt-2 h-10"
               />
+              {ownEmail?.id === accountId && ownEmail?.value && <p className="mt-2 break-all text-xs text-muted-foreground">
+                <span className="sr-only">{L(language, "Your sign-in email", "Tu correo de inicio de sesión", "Seu e-mail de acesso")}: </span>
+                {ownEmail.value}
+              </p>}
             </div>
           </div>
 

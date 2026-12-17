@@ -50,7 +50,9 @@ test("Library opens Academy only with the latest enrollment and media authorizat
         assert.equal(url.pathname,"/functions/v1/abba-mobile-bridge");
         assert.equal(req.headers().authorization,"Bearer "+session.access_token);
         if (method==="GET") {
-          const access = {status:state,courses:[mockCourse],...(state==="enrolled"?{lessons:[lesson],progress:[]}:{})};
+          if(state==="error")return route.fulfill({status:503,headers,json:{}});
+          const access = {status:state==="incomplete"?"enrolled":state,courses:state==="incomplete"?[]:[mockCourse],
+            ...(["enrolled","incomplete"].includes(state)?{lessons:state==="enrolled"?[lesson]:[],progress:[]}:{})};
           return route.fulfill({status:200,headers,json:access});
         }
         const action=req.postDataJSON();
@@ -70,12 +72,44 @@ test("Library opens Academy only with the latest enrollment and media authorizat
     const button=name=>page.getByRole("button",{name,exact:true}).first();
     await button("Library").click({timeout:6000});
     await button("Open ABBA Academy").click({timeout:6000});
+    const welcome=page.getByRole("heading",{name:"Welcome to ABBA Academy",exact:true});
+    await welcome.waitFor({timeout:6000});
     await page.getByText("Demo course",{exact:true}).waitFor({timeout:6000});
+    assert.equal(await page.getByRole("region",{name:"ABBA Academy"}).getByRole("link").count(),0);
+    state="error";
+    await button("Check enrollment again").click();
+    const syncFailure=page.getByRole("heading",{name:"We couldn’t sync your Academy access",exact:true});
+    await syncFailure.waitFor();
+    assert.equal(await welcome.count(),0);
+    state="incomplete";
+    await button("Try again").click();
+    await page.getByRole("heading",{name:"Your enrollment is confirmed",exact:true}).waitFor();
+    assert.equal(await syncFailure.count(),0);
+    assert.equal(await welcome.count(),0);
+    state="not_enrolled";
+    await button("Check again").click();
+    await welcome.waitFor();
+    const academy = page.getByRole("region",{name:"ABBA Academy"});
+    for (const viewport of [{width:320,height:760},{width:393,height:852},{width:932,height:430}]) {
+      await page.setViewportSize(viewport);
+      const layout = await academy.evaluate((section) => {
+        const frame = section.parentElement;
+        const sr = section.getBoundingClientRect(), fr = frame.getBoundingClientRect();
+        return { spaceAbove: sr.top-fr.top, emptyBelow: fr.bottom-sr.bottom,
+          leftGap: sr.left-fr.left, rightGap: fr.right-sr.right,
+          horizontalOverflow: section.scrollWidth-section.clientWidth };
+      });
+      for (const [metric, delta] of Object.entries(layout)) {
+        assert.ok(Math.abs(delta) <= 1 || metric === "emptyBelow" && delta < 0,
+          `${metric}: ${delta}px at ${viewport.width}×${viewport.height}`);
+      }
+    }
+    await page.setViewportSize({width:375,height:750});
     assert.equal(await page.locator("video").count(),0);
     assert.equal(mediaReads,0);
     state="enrolled";
     await page.evaluate(()=>document.dispatchEvent(new Event("visibilitychange")));
-    await button("Demo course").click({timeout:6000});
+    await page.getByRole("button",{name:/^Demo course.*Progress.*0%/}).click({timeout:6000});
     // Course contains an unreleased second lesson. It has no metadata in the
     // authenticated response and must not be reachable from the UI.
     assert.equal(await button("Next lesson").count(),0);
@@ -89,12 +123,28 @@ test("Library opens Academy only with the latest enrollment and media authorizat
     assert.equal(holdCaptured,true);
     state="not_enrolled";
     await button("Refresh course and progress").click();
-    await page.getByText(/no active Academy enrollment/).waitFor({timeout:6000});
+    await welcome.waitFor({timeout:6000});
     finish();
     await page.waitForTimeout(80);
     assert.equal(await page.locator("video").count(),0);
     assert.equal(await page.getByRole("link",{name:"Demo private audio"}).count(),0);
     assert.equal(await page.getByText("Demo private summary",{exact:true}).count(),0);
+    assert.deepEqual(writes,[]);
+    for (const [language, enter, greeting, retry, syncError] of [
+      ["es","Entrar a ABBA Academy","Te damos la bienvenida a ABBA Academy","Volver a verificar la matrícula","No pudimos sincronizar tu acceso a la Academia"],
+      ["pt","Entrar na ABBA Academy","Boas-vindas à ABBA Academy","Verificar matrícula novamente","Não conseguimos sincronizar seu acesso à Academia"],
+    ]){
+      await page.evaluate(value=>localStorage.setItem("pf_lang",value), language);
+      await page.goto(base);
+      await button("Biblioteca").click();
+      await button(enter).click();
+      await page.getByRole("heading",{name:greeting,exact:true}).waitFor();
+      state="error";
+      await button(retry).click();
+      await page.getByRole("heading",{name:syncError,exact:true}).waitFor();
+      assert.equal(await page.locator("html").getAttribute("lang"),language);
+      state="not_enrolled";
+    }
     assert.deepEqual(writes,[]);
   } finally {
     finish();

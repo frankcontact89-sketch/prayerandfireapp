@@ -56,18 +56,17 @@ test("changing app language preserves Bible translation and position; daily cont
       assert.deepEqual(await drawer.locator("nav button").allTextContents(), expected);
       await drawer.getByRole("button", {name: closingLabel, exact: true}).click();
     };
-    const openAndCancelPrayer = async (label, cancel, lang) => {
+    const verifyPrayerAccess = async (label, unavailable, lang) => {
       assert.equal(await page.locator("html").getAttribute("lang"), lang);
       const cta = button(label);
       await shown(cta);
       const box = await cta.boundingBox();
       assert.ok(box.width <= 320 && box.height >= 44, "fits small screen with a large hit target");
       await cta.click();
-      const dialog = page.getByRole("alertdialog");
-      await shown(dialog);
-      await dialog.getByRole("button",{name:cancel,exact:true}).click();
-      await dialog.waitFor({state:"hidden"});
-      assert.deepEqual(sideEffects, [], "opening and cancelling the confirmation does not dispatch or join");
+      await shown(page.getByText(unavailable,{exact:true}));
+      assert.equal(await page.getByRole("alertdialog").count(),0,"a regular member cannot start a room");
+      assert.equal(await page.getByRole("button",{name:"24H Prayer & Fire",exact:true}).count(),0,"Community has no redundant prayer phone");
+      assert.deepEqual(sideEffects, [], "opening Home’s prayer entry does not dispatch or start a call");
       await page.goBack();
       await shown(cta);
     };
@@ -114,7 +113,7 @@ test("changing app language preserves Bible translation and position; daily cont
     await page.setViewportSize({width:320,height:667});
     const prayerCard = page.locator("section").filter({ has: page.getByText("DAILY PRAYER", { exact: true }) });
     const dailyPrayer = await prayerCard.innerText();
-    await openAndCancelPrayer("24-hour Prayer Room","Cancel","en");
+    await verifyPrayerAccess("24-hour Prayer Room","No prayer room is live right now.","en");
     await button("Holy Bible").click();
     await shown(page.getByRole("heading", { name: "Génesis 2", exact: true }));
     await button("Menu").click();
@@ -142,7 +141,7 @@ test("changing app language preserves Bible translation and position; daily cont
           ? ["Inicio","Comunidad","Biblia","Biblioteca Cristiana","Compartir Prayer & Fire","Conectar","Acerca de","Ajustes"]
           : ["Início","Comunidade","Bíblia","Biblioteca Cristã","Compartilhar Prayer & Fire","Conectar","Sobre","Ajustes"]
       );
-      await openAndCancelPrayer(cta,"Cancelar",code);
+      await verifyPrayerAccess(cta,code==="es"?"No hay una sala de oración en vivo en este momento.":"Não há uma sala de oração ao vivo no momento.",code);
       await button(bible).click();
       await shown(page.getByRole("heading", { name: title, exact: true }));
       await shown(button(menu));

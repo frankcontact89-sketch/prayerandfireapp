@@ -7,10 +7,13 @@ import { withAuthDeadline } from "@/lib/auth-connection";
 // this entry point only; Supabase still checks its actual admin role and RLS.
 const PRIMARY_ADMIN_UUID_HASH = "b1047a3fdbcd62c9be0bc4df2c8f4e0aa9b27becebf56b23b56446d6c4020f06";
 
+export function isPrimaryAdminIdentity(userId: string | undefined) {
+  return typeof userId === "string" && sha256(userId.toLowerCase()) === PRIMARY_ADMIN_UUID_HASH;
+}
+
 export function usePrimaryAdminAccess(userId: string | undefined, enabled: boolean) {
   const [checked, setChecked] = useState<{ userId: string; allowed: boolean }>();
-  const candidate = enabled && typeof userId === "string" &&
-    sha256(userId.toLowerCase()) === PRIMARY_ADMIN_UUID_HASH;
+  const candidate = enabled && isPrimaryAdminIdentity(userId);
 
   useEffect(() => {
     if (!candidate || !userId) {

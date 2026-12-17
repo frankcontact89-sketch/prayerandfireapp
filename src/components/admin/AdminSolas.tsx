@@ -1,3 +1,4 @@
+import { useAppLanguage } from "@/lib/app-language";
 import { useAdminRefresh, useRegisterAdminRefresh } from "./adminRefresh";
 import React, { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
@@ -11,6 +12,8 @@ const FIELDS = ["name", "translation", "explanation", "history", "verses", "appl
 const LANGS = ["en", "es", "pt"] as const;
 
 export function AdminSolas() {
+  const { language } = useAppLanguage();
+  const actionFailed = language === "es" ? "No se pudo completar la acción. Inténtalo de nuevo." : language === "pt" ? "Não foi possível concluir a ação. Tente novamente." : "Could not complete the action. Try again.";
   const [rows, setRows] = useState<any[]>([]);
   const [drafts, setDrafts] = useState<Record<string, any>>({});
   const [savingId, setSavingId] = useState<string | null>(null);
@@ -42,7 +45,7 @@ export function AdminSolas() {
     if (draft.latin) update.latin = draft.latin;
     const { error } = await supabase.from("solas").update(update).eq("id", row.id);
     setSavingId(null);
-    if (error) toast({ title: "Error", description: error.message, variant: "destructive" });
+    if (error) toast({ title: "Error", description: actionFailed, variant: "destructive" });
     else { toast({ title: "Saved" }); setDrafts((d) => { const n = { ...d }; delete n[row.id]; return n; }); fetchRows(true); }
   };
 

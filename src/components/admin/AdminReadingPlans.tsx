@@ -13,6 +13,7 @@ const LANGS = ["en", "es", "pt"] as const;
 
 export function AdminReadingPlans() {
   const { language } = useAppLanguage();
+  const actionFailed = language === "es" ? "No se pudo completar la acción. Inténtalo de nuevo." : language === "pt" ? "Não foi possível concluir a ação. Tente novamente." : "Could not complete the action. Try again.";
   const t = (en: string, es: string, pt: string) => L(language, en, es, pt);
   const [plans, setPlans] = useState<any[]>([]);
   const [daysByPlan, setDaysByPlan] = useState<Record<string, any[]>>({});
@@ -50,7 +51,7 @@ export function AdminReadingPlans() {
     const { error, data } = await supabase.from("reading_plans").insert({
       slug, title_en: "New Plan", duration_days: 30, is_published: false,
     }).select().single();
-    if (error) return toast({ title: "Error", description: error.message, variant: "destructive" });
+    if (error) return toast({ title: "Error", description: actionFailed, variant: "destructive" });
     setPlans((p) => [...p, data]);
   };
 
@@ -60,7 +61,7 @@ export function AdminReadingPlans() {
   const savePlan = async (row: any) => {
     const d = drafts[row.id]; if (!d) return;
     const { error } = await supabase.from("reading_plans").update(d).eq("id", row.id);
-    if (error) return toast({ title: "Error", description: error.message, variant: "destructive" });
+    if (error) return toast({ title: "Error", description: actionFailed, variant: "destructive" });
     toast({ title: "Saved" });
     setDrafts((x) => { const n = { ...x }; delete n[row.id]; return n; });
     fetchAll(true);
@@ -112,7 +113,7 @@ export function AdminReadingPlans() {
     const { error } = await supabase.from("reading_plan_days").insert({
       plan_id: plan.id, day_number: nextNum, passages: [],
     });
-    if (error) return toast({ title: "Error", description: error.message, variant: "destructive" });
+    if (error) return toast({ title: "Error", description: actionFailed, variant: "destructive" });
     loadDays(plan.id);
   };
 
@@ -123,7 +124,7 @@ export function AdminReadingPlans() {
       payload.passages = payload.passages.split(/[\n,]/).map((x: string) => x.trim()).filter(Boolean);
     }
     const { error } = await supabase.from("reading_plan_days").update(payload).eq("id", day.id);
-    if (error) return toast({ title: "Error", description: error.message, variant: "destructive" });
+    if (error) return toast({ title: "Error", description: actionFailed, variant: "destructive" });
     toast({ title: "Saved" });
     setDrafts((x) => { const n = { ...x }; delete n[day.id]; return n; });
     loadDays(day.plan_id);

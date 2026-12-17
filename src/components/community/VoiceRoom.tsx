@@ -1,3 +1,5 @@
+import CommunityMemberProfile, { COMMUNITY_PROFILE_FIELDS } from "./CommunityMemberProfile";
+import {createPrayerReconnectGate} from "./prayerReconnectGate";
 import {prayerStatus, prayerSessionAction, managedPrayerSessions, managedRoomControls, managedRoomAction} from "./prayerRoomLifecycle";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import PrayerMiniDock, {type PrayerMiniPlacement} from "./PrayerMiniDock";
@@ -47,6 +49,13 @@ export default function VoiceRoom({ groupId, sessionId, name, userId, userName, 
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [status, setStatus] = useState<"connecting" | "connected" | "failure" | "session" | "audio" | "denied" | "interrupted" | "microphone">("connecting");
   const [connected, setConnected] = useState(false);
+  // A signaling retry isn't the end of the native call. Keep system controls
+  // registered, but never allow capture while the room is being reauthorized.
+  const [hasConnected, setHasConnected] = useState(false);
+  const systemControlsActive = hasConnected && (status === "connected" || status === "interrupted" || status === "connecting");
+  const roomConnectedRef = useRef(false);
+  roomConnectedRef.current = connected;
+
   useEffect(() => {
     onConnectedRoomChange?.(connected ? groupId : undefined);
     return () => onConnectedRoomChange?.(undefined);
@@ -87,6 +96,8 @@ export default function VoiceRoom({ groupId, sessionId, name, userId, userName, 
   const closeRoomRef = useRef(onClose);
   closeRoomRef.current = onClose;
   const [profileOpen, setProfileOpen] = useState(false);
+  const profileTrigger = useRef<HTMLButtonElement>(null);
+  const closeProfile = () => { setProfileOpen(false); profileTrigger.current?.focus({ preventScroll: true }); };
   const [blockedUsers, setBlockedUsers] = useState<Set<string>>(() => new Set());
   const blockedUsersRef = useRef(new Set<string>());
   const [menu, setMenu] = useState<"reactions" | "route" | "participants" | null>(null);
@@ -118,11 +129,10 @@ export default function VoiceRoom({ groupId, sessionId, name, userId, userName, 
   const [micCaptureFailure, setMicCaptureFailure] = useState<ReturnType<typeof prayerCaptureFailure>>(null);
   const [peerStates, setPeerStates] = useState<Record<string, "connecting" | "ready" | "failed">>({});
   const handRef = useRef(false);
-  const reconnectAttempts = useRef(0);
-  const reconnectOnOnline = useRef(false);
+  const reconnect = useRef(createPrayerReconnectGate());
   const announced = useRef(false);
   const retryRef = useRef<() => void>(() => {});
-  retryRef.current = () => setAttempt(n => n + 1);
+  retryRef.current = () => { reconnect.current.manual(); setAttempt(n => n + 1); };
   const labels = language === "es"
     ? { connecting: "Conectando…", connected: "Conectado", you: "Tú", title: "Sala de oración", mute: "Silenciar", unmute: "Activar micrófono", leave: "Salir", raised: "Mano levantada", hand: "Levantar la mano", participants: "Participantes", retry: "Reintentar conexión", failure: "No se pudo conectar. Comprueba tu conexión y los permisos de la sala." }
     : language === "pt"
@@ -204,7 +214,7 @@ export default function VoiceRoom({ groupId, sessionId, name, userId, userName, 
   useEffect(() => {
     if (!participantIds) return;
     let active = true;
-    void supabase.from("profiles").select("id, avatar_url, username")
+    void supabase.from("profiles").select(COMMUNITY_PROFILE_FIELDS)
       .in("id", participantIds.split(",")).then(({ data }) => {
         if (active && data) setProfiles(Object.fromEntries(data.map(profile => [profile.id, profile])));
       });
@@ -335,7 +345,7 @@ export default function VoiceRoom({ groupId, sessionId, name, userId, userName, 
     if(cancelled() || requestGeneration!==generation.current || revision!==voiceRevision.current)return false;
     if(sessionId&&managedStatus&&managedStatus.active_id!==sessionId){
       stopCapture();
-      reconnectOnOnline.current=false;
+      reconnect.current.fail(false);
       closeRoomRef.current();
       return false;
     }
@@ -349,7 +359,7 @@ export default function VoiceRoom({ groupId, sessionId, name, userId, userName, 
     if (cancelled() || requestGeneration !== generation.current || revision !== voiceRevision.current) return false;
     if (error?.code === "42501") {
       stopCapture();
-      reconnectOnOnline.current = false;
+      reconnect.current.fail(false);
       closeRoomRef.current();
       return false;
     }
@@ -583,9 +593,16 @@ export default function VoiceRoom({ groupId, sessionId, name, userId, userName, 
   // Retry once the device regains internet connectivity, rather than requiring
   // the member to close and reopen the prayer room.
   useEffect(() => {
-    const retryWhenOnline = () => { if (reconnectOnOnline.current) retryRef.current(); };
+    const retryWhenOnline = () => { if (reconnect.current.automatic(navigator.onLine)) setAttempt(n => n + 1); };
+    const retryWhenForeground = () => {
+      if (nativePrayerAudio && document.visibilityState === "visible") retryWhenOnline();
+    };
     window.addEventListener("online", retryWhenOnline);
-    return () => window.removeEventListener("online", retryWhenOnline);
+    document.addEventListener("visibilitychange", retryWhenForeground);
+    return () => {
+      window.removeEventListener("online", retryWhenOnline);
+      document.removeEventListener("visibilitychange", retryWhenForeground);
+    };
   }, []);
 
   useEffect(() => {
@@ -625,22 +642,19 @@ export default function VoiceRoom({ groupId, sessionId, name, userId, userName, 
       if (cancelled || generation.current !== thisGeneration) return;
       diagnose(code);
       release();
-      reconnectOnOnline.current = retry;
+      reconnect.current.fail(retry);
       setStatus(message);
       setFailed(true);
-      if (retry && !reconnectTimer && reconnectAttempts.current < 5) {
+      if (retry && !reconnectTimer) {
         reconnectTimer = setTimeout(() => {
-          if (!cancelled && navigator.onLine) {
-            reconnectAttempts.current += 1;
-            retryRef.current();
-          }
-        }, Math.min(2000 * 2 ** reconnectAttempts.current, 15000));
+          if (!cancelled && reconnect.current.automatic(navigator.onLine)) setAttempt(n => n + 1);
+        }, reconnect.current.delay());
       }
     };
     const start = async () => {
       if (connecting.current) return;
       connecting.current = true;
-      reconnectOnOnline.current = false;
+      reconnect.current.beginning();
       setFailed(false);
       setConnected(false);
       setParticipants([]);
@@ -848,11 +862,12 @@ export default function VoiceRoom({ groupId, sessionId, name, userId, userName, 
               if (result !== "ok") { fail(`PRESENCE_${result.toUpperCase()}`, true); return; }
               stopSubscribeTimer();
               phase = "connected";
-              reconnectAttempts.current = 0;
+              reconnect.current.joined();
               setFailed(false);
               connectedAt.current = Date.now();
               setOwnElapsed(0);
               setConnected(true);
+              setHasConnected(true);
               setStatus("connected");
             } catch { fail("PRESENCE_EXCEPTION", true); }
           } else if (state === "CHANNEL_ERROR" || state === "TIMED_OUT" || state === "CLOSED") {
@@ -961,6 +976,21 @@ export default function VoiceRoom({ groupId, sessionId, name, userId, userName, 
   }, []);
 
 
+  useEffect(() => {
+    if (!nativePrayerAudio) return;
+    const resumeAfterForeground = () => {
+      if (document.visibilityState !== "visible") return;
+      if (connected && channel.current?.state === "joined") {
+        // Recover playback after WebKit suspends the document. Do not restore
+        // capture or start a second call when returning from the lock screen.
+        void audioContext.current?.resume().catch(() => {});
+        void resumeRemoteAudio();
+      }
+    };
+    document.addEventListener("visibilitychange", resumeAfterForeground);
+    return () => document.removeEventListener("visibilitychange", resumeAfterForeground);
+  }, [connected, resumeRemoteAudio]);
+
   const applyMute = useCallback(async (next: boolean) => {
     setMicCaptureFailure(null);
     if (next) {
@@ -1026,13 +1056,13 @@ export default function VoiceRoom({ groupId, sessionId, name, userId, userName, 
   }, [analyseAudio, attachCaptureToPeer, publishPresence, refreshModeration, stopCapture, userId]);
 
   useEffect(() => {
-    if (!nativePrayerAudio || !connected) return;
+    if (!nativePrayerAudio || !systemControlsActive) return;
     let disposed = false;
     let callId: string | undefined;
     const muteListener = prayerAudioRoute.addListener("systemMute", ({ id, actionID, muted }) => {
       void (async () => {
         const version = generation.current;
-        const applied = !disposed && id === callId && await applyMute(muted);
+        const applied = !disposed && id === callId && (muted || roomConnectedRef.current) && await applyMute(muted);
         if (!applied && !muted && !disposed && id === callId && generation.current === version) setMicControlError(true);
         const result = await prayerAudioRoute.completeSystemMute({ actionID, applied: applied && !disposed });
         if (applied && !muted && !result.accepted && !disposed && generation.current === version) {
@@ -1072,7 +1102,14 @@ export default function VoiceRoom({ groupId, sessionId, name, userId, userName, 
       void endListener.then(listener => listener.remove()).catch(() => {});
       void timedOut.then(listener => listener.remove()).catch(() => {});
     };
-  }, [connected, name, applyMute]);
+  }, [systemControlsActive, name, applyMute]);
+
+  useEffect(() => {
+    const id = nativeCall.current;
+    if (systemControlsActive && !connected && id) {
+      void prayerAudioRoute.requestSystemMute({ id, muted: true }).catch(() => {});
+    }
+  }, [connected, systemControlsActive]);
 
   const toggleMute = () => {
     if (!connected || document.visibilityState !== "visible") return;
@@ -1203,7 +1240,7 @@ export default function VoiceRoom({ groupId, sessionId, name, userId, userName, 
           <span className="block truncate text-xs font-semibold" title={name}>{name}</span>
           <span className="flex min-w-0 items-center gap-1.5 text-[11px] font-medium text-[var(--pf-gold)]">
             <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full bg-current ${connected ? "" : "opacity-45"}`} />
-            <span className="truncate" title={audioStatus || statusLabel}>{connected ? labels.connected : statusLabel}</span>
+            <span className="truncate" title={audioStatus || statusLabel}>{audioStatus || (connected ? labels.connected : statusLabel)}</span>
             {connected && <time data-prayer-elapsed className="shrink-0 tabular-nums">{formatElapsed(ownElapsed)}</time>}
           </span>
         </span>
@@ -1228,7 +1265,7 @@ export default function VoiceRoom({ groupId, sessionId, name, userId, userName, 
 
   return (
     <div className="fixed inset-0 z-[150] flex items-end justify-center bg-black/35" onClick={event => { if (menu) closeMenu(); if (event.target === event.currentTarget) closeParticipantActions(); }}
-      onKeyDown={event => { if (event.key === "Escape" && selectedPerson) closeParticipantActions(); }}>
+      onKeyDown={event => { if (event.key === "Escape" && selectedPerson) { if (profileOpen) closeProfile(); else closeParticipantActions(); } }}>
       <section role="dialog" aria-modal="true" aria-label={labels.title}
         className="relative flex h-[min(78dvh,720px)] min-h-0 w-full max-w-2xl flex-col rounded-t-[2rem] bg-background px-3 text-foreground shadow-2xl sm:px-5"
         style={{ paddingBottom: "max(12px, env(safe-area-inset-bottom))" }}>
@@ -1294,7 +1331,7 @@ export default function VoiceRoom({ groupId, sessionId, name, userId, userName, 
           : muted
           ? t("Microphone is off. Tap the microphone to retry.", "El micrófono está apagado. Tócalo para reintentar.", "O microfone está desligado. Toque para tentar novamente.")
           : t("Could not update the iPhone call controls.", "No se pudieron actualizar los controles de llamada del iPhone.", "Não foi possível atualizar os controles de chamada do iPhone.")}</p>}
-        {(failed || peerFailed) && <button type="button" className="mt-2 rounded-lg bg-secondary p-2 text-sm text-foreground" onClick={() => setAttempt(n => n + 1)}>{labels.retry}</button>}
+        {(failed || peerFailed) && <button type="button" className="mt-2 rounded-lg bg-secondary p-2 text-sm text-foreground" onClick={() => retryRef.current()}>{labels.retry}</button>}
         <div className={`min-h-0 flex-1 overflow-y-auto overscroll-contain pb-4 ${hand ? "pt-16" : "pt-5"}`}>
           <div className="mx-auto flex max-w-lg flex-wrap justify-center gap-y-4">
             {participants.map(person => {
@@ -1305,9 +1342,15 @@ export default function VoiceRoom({ groupId, sessionId, name, userId, userName, 
               const avatar = profile?.avatar_url || (local ? userAvatar : null);
               const reaction = reactions[person.id];
               const talking = !isMuted && !blockedUsers.has(person.id) && speaking.has(person.id);
+              const selectPerson = () => {
+                closeMenu();
+                setSelectedPerson(current => current === person.id ? undefined : person.id);
+                setProfileOpen(false);
+                if (moderationStatus !== "saving") setModerationStatus(undefined);
+              };
               return <div key={person.id} className={`relative flex min-w-0 flex-col items-center gap-2 px-1 ${participants.length === 1 ? "basis-full" : "basis-1/3"}`}>
                 <button type="button" disabled={import.meta.env.VITE_PF_PRAYERS_INTERNAL === "1"} aria-label={displayName} aria-expanded={selectedPerson === person.id}
-                  onClick={() => { closeMenu(); setSelectedPerson(current => current === person.id ? undefined : person.id); setProfileOpen(false); if (moderationStatus !== "saving") setModerationStatus(undefined); }}
+                  onClick={selectPerson}
                   className={`relative grid place-items-center rounded-full bg-[#5C061F] font-semibold text-[#FFE6B2] size-[clamp(3.75rem,22vw,6rem)] text-xl sm:text-2xl ${talking ? "ring-2 ring-[#BB8A3E] ring-offset-2 ring-offset-background" : ""}`}>
                   {talking && <span aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-full ring-2 ring-[#C39143] motion-safe:animate-ping" />}
                   {displayName.trim().split(/\s+/).slice(0, 2).map(word => word[0]).join("").toUpperCase()}
@@ -1324,7 +1367,7 @@ export default function VoiceRoom({ groupId, sessionId, name, userId, userName, 
                 <span className="relative flex h-4 w-full justify-center">
                   {talking && <AudioLines size={16} aria-hidden="true" className="text-[#A8782D] dark:text-[#E5BB70] motion-safe:animate-pulse" />}
                 </span>
-                <span className="-mt-1 max-w-full truncate text-xs font-medium">{displayName}{local ? ` · ${labels.you}` : ""}</span>
+                <button type="button" disabled={import.meta.env.VITE_PF_PRAYERS_INTERNAL === "1"} onClick={selectPerson} aria-expanded={selectedPerson === person.id} className="-mt-3 min-h-11 max-w-full truncate rounded px-1 text-xs font-medium focus-visible:ring-2 focus-visible:ring-primary">{displayName}{local ? ` · ${labels.you}` : ""}</button>
               </div>;
             })}
           </div>
@@ -1349,17 +1392,13 @@ export default function VoiceRoom({ groupId, sessionId, name, userId, userName, 
                   onClick={() => void voiceAction("mute", selectedPerson)}>
                   <MicOff size={16} aria-hidden="true" />{t("Mute microphone", "Silenciar micrófono", "Silenciar microfone")}
                 </button>}
-              <button type="button" className="min-h-11 rounded-lg px-3 text-sm font-medium hover:bg-secondary" aria-expanded={profileOpen} onClick={() => setProfileOpen(show => !show)}>
+              <button ref={profileTrigger} type="button" className="min-h-11 rounded-lg px-3 text-sm font-medium hover:bg-secondary" aria-expanded={profileOpen} onClick={() => profileOpen ? closeProfile() : setProfileOpen(true)}>
                 {t("View profile", "Ver perfil", "Ver perfil")}
               </button>
             </div>
-            {profileOpen && (
-              <div className="flex items-center gap-2 rounded-lg bg-secondary p-2">
-                {(profiles[selectedPerson]?.avatar_url || (selectedPerson === userId && userAvatar)) && <img src={(profiles[selectedPerson]?.avatar_url || userAvatar)!} alt="" className="size-10 rounded-full object-cover"
-                  onError={event => { event.currentTarget.hidden = true; }} />}
-                <span className="truncate text-sm">{profiles[selectedPerson]?.username || participants.find(person => person.id === selectedPerson)?.name}</span>
-              </div>
-            )}
+            {profileOpen && <CommunityMemberProfile key={groupId + ":" + selectedPerson}
+              groupId={groupId} id={selectedPerson} profile={profiles[selectedPerson]}
+              language={language} onClose={closeProfile}/>}
           </div>
         )}
         {connected&&sessionId&&authority.moderator&&<button type="button" className="min-h-11 rounded-xl px-3 text-destructive"

@@ -1,3 +1,4 @@
+import { useAppLanguage } from "@/lib/app-language";
 import { useAdminRefresh, useRegisterAdminRefresh } from "./adminRefresh";
 import React, { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
@@ -20,6 +21,8 @@ const emptyForm = {
 };
 
 export function AdminGreekWords() {
+  const { language } = useAppLanguage();
+  const actionFailed = language === "es" ? "No se pudo completar la acción. Inténtalo de nuevo." : language === "pt" ? "Não foi possível concluir a ação. Tente novamente." : "Could not complete the action. Try again.";
   const [rows, setRows] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -46,7 +49,7 @@ export function AdminGreekWords() {
     const { error } = editingId
       ? await supabase.from("greek_words").update(payload).eq("id", editingId)
       : await supabase.from("greek_words").insert([payload]);
-    if (error) toast({ title: "Error", description: error.message, variant: "destructive" });
+    if (error) toast({ title: "Error", description: actionFailed, variant: "destructive" });
     else {
       toast({ title: editingId ? "Updated" : "Added" });
       setDialogOpen(false); setForm(emptyForm); setEditingId(null); fetchRows(true);
@@ -56,7 +59,7 @@ export function AdminGreekWords() {
   const del = async (id: string) => {
     if (!confirm("Delete this word?")) return;
     const { error } = await supabase.from("greek_words").delete().eq("id", id);
-    if (error) toast({ title: "Error", description: error.message, variant: "destructive" });
+    if (error) toast({ title: "Error", description: actionFailed, variant: "destructive" });
     else { toast({ title: "Deleted" }); fetchRows(true); }
   };
 

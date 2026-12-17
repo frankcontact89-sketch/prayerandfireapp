@@ -192,12 +192,14 @@ export default function CommunityV2(){
  const groupMemory=useRef(createConversationMemory<Msg>());
  const[swipeVisual,setSwipeVisual]=useState<{id:string;offset:number}|null>(null);
  const msgRefs=useRef<Record<string,HTMLDivElement|null>>({});
+ const historyAnchor=useRef<{group:string;id:string;top:number}|null>(null);
  const typingChannel=useRef<any>(null),lastTypingSent=useRef(0);
  const[members,setMembers]=useState<GroupMember[]>([]);
  const[typing,setTyping]=useState<Record<string,{name:string;at:number}>>({});
  const[muteSheet,setMuteSheet]=useState(false);
  const[mentionQuery,setMentionQuery]=useState<string|null>(null);
  const[highlightMsg,setHighlightMsg]=useState<string|null>(null);
+ const [notificationMessage,setNotificationMessage]=useState<{group:string;uid:string;id:string}|null>(null);
  const[blocks,setBlocks]=useState<string[]>([]),[reportFor,setReportFor]=useState<Msg|null>(null),[reportReason,setReportReason]=useState("harassment"),[reportNote,setReportNote]=useState(""),[blockFor,setBlockFor]=useState<Msg|null>(null),[busyMod,setBusyMod]=useState(false);
  const[safety,setSafety]=useState(false);
  const[messageInfo,setMessageInfo]=useState<Msg|null>(null),[messageInfoReads,setMessageInfoReads]=useState<ReadReceipt[]>([]),[messageInfoPlays,setMessageInfoPlays]=useState<PlayReceipt[]>([]),[messageInfoDeliveries,setMessageInfoDeliveries]=useState<DeliveryReceipt[]>([]),[messageInfoMembers,setMessageInfoMembers]=useState<GroupMember[]>([]),[messageInfoBusy,setMessageInfoBusy]=useState(false);
@@ -227,7 +229,7 @@ export default function CommunityV2(){
   window.addEventListener("online",update);
   return()=>{alive=false;clearInterval(interval);window.removeEventListener("online",update);};
  },[me?.id,roomStatusKey]);
- const canStartPrayer=(group:Group|null)=>!!group && (managedPrayerSessions?roomStatuses?.[group.id]?.can_start===true:canManageGroup(group));
+ const canStartPrayer=(group:Group|null)=>!!group && (managedPrayerSessions?roomStatuses?.[group.id]?.can_start===true:isOwner);
  const groupLive=(id:string)=>managedPrayerSessions?!!roomStatuses?.[id]?.active_id:(groupPrayerActivity[id]?.length??0)>0;
  const canDeleteGroup=(g:Group|null)=>!!g&&(isOwner||g.role==="owner");
 
@@ -359,15 +361,19 @@ export default function CommunityV2(){
  const loadSenders=useCallback(async(ids:string[])=>{
   if(!ids.length)return;
   const{data}=await db.from("profiles").select("id,username,avatar_url").in("id",ids);
-  setSenders(prev=>{const next={...prev};(data||[]).forEach((p:any)=>{next[p.id]={name:p.username||"Member",avatar:p.avatar_url}});return next});
+  setSenders(prev=>{const next={...prev};(data||[]).forEach((p:any)=>{next[p.id]={name:p.username||"",avatar:p.avatar_url}});return next});
  },[]);
 
  const reactionRequestSeq=useRef(0);
  const loadReactions=useCallback(async(ids:string[])=>{
   const seq=++reactionRequestSeq.current;
   if(!ids.length){setReactions({});return;}
-  const{data:rx,error}=await db.from("community_reactions").select("message_id,user_id,emoji").in("message_id",ids);
-  if(seq!==reactionRequestSeq.current||error)return;
+  const rx:any[]=[];
+  for(let offset=0;offset<ids.length;offset+=100){
+   const {data,error}=await db.from("community_reactions").select("message_id,user_id,emoji").in("message_id",ids.slice(offset,offset+100));
+   if(seq!==reactionRequestSeq.current||error)return;
+   rx.push(...(data||[]));
+  }
   const visible=new Set(ids);
   const map:Record<string,Rx[]>={};
   (rx||[]).forEach((r:any)=>{if(!visible.has(r.message_id))return;(map[r.message_id]=map[r.message_id]||[]).push({user_id:r.user_id,emoji:r.emoji})});
@@ -405,56 +411,103 @@ export default function CommunityV2(){
   const wasNearBottom=!scroller||scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop<80;
   const epoch=groupMemory.current.epoch();
   const fields="id,sender_id,body,media_url,media_type,created_at,deleted_at,starred,reply_to,pinned_at";
-  const read=(extra:boolean)=>db.from("community_messages").select(extra?fields+",deleted_by_role":fields).eq("group_id",id).order("created_at");
-  let {data,error}=await read(!legacyDeletionSchema.current);
-  if(!legacyDeletionSchema.current&&(error?.code==="42703"||error?.code==="PGRST204")&&String(error?.message).includes("deleted_by_role")){
-   legacyDeletionSchema.current=true;
-   ({data,error}=await read(false));
+  const active=()=>request===messageLoadSeq.current&&inboxUid.current===uid&&epoch===groupMemory.current.epoch();
+  const fail=(error:any)=>{
+   if(!active())return;
+   if(error?.code==="42501"){
+    const scope=chatMedia.current;
+    if(scope?.groupId===id&&scope.uid===uid){scope.visible.clear();scope.links.clear();}
+    groupMemory.current.clear();setMsgs([]);return;
+   }
+   toast(L("Could not load messages. Please try again.","No se pudieron cargar los mensajes. Inténtalo de nuevo.","Não foi possível carregar as mensagens. Tente novamente."));
+  };
+  const read=async(size:number,cursor?:Msg)=>{
+   const query=(extra:boolean)=>{
+    const page=db.from("community_messages").select(extra?fields+",deleted_by_role":fields)
+     .eq("group_id",id).order("created_at",{ascending:false}).order("id",{ascending:false}).limit(size);
+    return cursor?page.or(`created_at.lt.${cursor.created_at},and(created_at.eq.${cursor.created_at},id.lt.${cursor.id})`):page;
+   };
+   let result=await query(!legacyDeletionSchema.current);
+   if(!legacyDeletionSchema.current&&["42703","PGRST204"].includes(result.error?.code)&&String(result.error?.message).includes("deleted_by_role")){
+    legacyDeletionSchema.current=true;
+    result=await query(false);
+   }
+   return result;
+  };
+  const showRows=(rows:Msg[])=>{
+   let media=chatMedia.current;
+   if(media?.uid!==uid||media.groupId!==id){
+    media={uid,groupId:id,visible:new Map(),links:new Map(),pending:new Set()};
+    chatMedia.current=media;
+   }
+   const scope=media;
+   scope.visible=new Map(rows.flatMap(row=>row.media_url&&!row.deleted_at?[[row.id,row.media_url]]:[]));
+   const visiblePaths=new Set(scope.visible.values());
+   for(const path of scope.links.keys())if(!visiblePaths.has(path))scope.links.delete(path);
+   setMsgs(rows.map(row=>{
+    const path=scope.visible.get(row.id);
+    return path?{...row,url:scope.links.get(path)?.url}:row;
+   }));
+   const now=Date.now();
+   for(const path of protectedCommunityMedia?[]:visiblePaths){
+    if((scope.links.get(path)?.freshUntil??0)>now||scope.pending.has(path))continue;
+    scope.pending.add(path);
+    // Each file can finish independently; an unrelated slow signer cannot stall playback or images.
+    void signed(path).then(url=>{
+     if(!url||chatMedia.current!==scope||inboxUid.current!==uid||epoch!==groupMemory.current.epoch())return;
+     const currentIds=new Set([...scope.visible].filter(([,mediaPath])=>mediaPath===path).map(([messageId])=>messageId));
+     if(!currentIds.size)return;
+     scope.links.set(path,{url,freshUntil:now+55*60*1000});
+     setMsgs(cur=>cur.map(message=>!message.deleted_at&&message.media_url===path&&currentIds.has(message.id)?{...message,url}:message));
+    }).catch(()=>{/* keep existing attachment views on a failed renewal */}).finally(()=>scope.pending.delete(path));
+   }
+   loadSenders(Array.from(new Set(rows.map((r:any)=>r.sender_id))));
+  };
+  const normalize=(data:Msg[])=>data.map(x=>redactDeletedMessage({...x,mine:x.sender_id===uid,url:undefined}));
+  const FIRST=60, OLDER=200;
+  const latest=await read(FIRST);
+  if(!active())return;
+  if(latest.error){fail(latest.error);return;}
+  const newest:Msg[]=latest.data||[];
+  const previewCold=newest.length===FIRST&&!groupMemory.current.read(uid,id)?.length&&(chatMedia.current?.groupId!==id||chatMedia.current?.uid!==uid);
+  const quick=previewCold?normalize([...newest].reverse()):[];
+  if(previewCold)showRows(quick);
+  const ordered=[...newest];
+  let batch=newest, size=FIRST;
+  while(batch.length===size){
+   const older=await read(OLDER,batch[batch.length-1]);
+   if(!active())return;
+   if(older.error){fail(older.error);return;}
+   batch=older.data||[];
+   size=OLDER;
+   if(batch.length&&batch.at(-1)?.id===ordered.at(-1)?.id)break;
+   ordered.push(...batch);
   }
-  if(request!==messageLoadSeq.current||inboxUid.current!==uid||epoch!==groupMemory.current.epoch())return;
-  if(error?.code==="42501"){
-   const scope=chatMedia.current;
-   if(scope?.groupId===id&&scope.uid===uid){scope.visible.clear();scope.links.clear();}
-   groupMemory.current.clear();setMsgs([]);return;
+  const rows=normalize(ordered.reverse());
+  // Remember the exact first visible message before older history is prepended.
+  // Use a message, not scrollHeight: asynchronous image sizing can change the latter.
+  if(previewCold && rows.length>quick.length && groupScroll.current){
+   const bottom=groupScroll.current.getBoundingClientRect().top;
+   const visible=quick.find(row=>{const el=msgRefs.current[row.id];return el&&el.getBoundingClientRect().bottom>bottom;});
+   const anchor=visible&&msgRefs.current[visible.id];
+   if(visible&&anchor)historyAnchor.current={group:id,id:visible.id,top:anchor.getBoundingClientRect().top};
   }
-  if(error){toast(L("Could not load messages. Please try again.","No se pudieron cargar los mensajes. Inténtalo de nuevo.","Não foi possível carregar as mensagens. Tente novamente."));return;}
-  // Keep signed URLs only in the active chat, never in conversation history memory.
-  const rows:Msg[]=(data||[]).map((x:Msg)=>redactDeletedMessage({...x,mine:x.sender_id===uid,url:undefined}));
   groupMemory.current.write(uid,id,rows.slice(-100),epoch);
-  let media=chatMedia.current;
-  if(media?.uid!==uid||media.groupId!==id){
-   media={uid,groupId:id,visible:new Map(),links:new Map(),pending:new Set()};
-   chatMedia.current=media;
-  }
-  const scope=media;
-  scope.visible=new Map(rows.flatMap(row=>row.media_url&&!row.deleted_at?[[row.id,row.media_url]]:[]));
-  const visiblePaths=new Set(scope.visible.values());
-  for(const path of scope.links.keys())if(!visiblePaths.has(path))scope.links.delete(path);
-  setMsgs(rows.map(row=>{
-   const path=scope.visible.get(row.id);
-   return path?{...row,url:scope.links.get(path)?.url}:row;
-  }));
-  const now=Date.now();
-  for(const path of protectedCommunityMedia?[]:visiblePaths){
-   if((scope.links.get(path)?.freshUntil??0)>now||scope.pending.has(path))continue;
-   scope.pending.add(path);
-   // Each file can finish independently; an unrelated slow signer cannot stall playback or images.
-   void signed(path).then(url=>{
-    if(!url||chatMedia.current!==scope||inboxUid.current!==uid||epoch!==groupMemory.current.epoch())return;
-    const currentIds=new Set([...scope.visible].filter(([,mediaPath])=>mediaPath===path).map(([messageId])=>messageId));
-    if(!currentIds.size)return;
-    scope.links.set(path,{url,freshUntil:now+55*60*1000});
-    setMsgs(cur=>cur.map(message=>!message.deleted_at&&message.media_url===path&&currentIds.has(message.id)?{...message,url}:message));
-   }).catch(()=>{/* keep existing attachment views on a failed renewal */}).finally(()=>scope.pending.delete(path));
-  }
-  loadSenders(Array.from(new Set(rows.map((r:any)=>r.sender_id))));
+  showRows(rows);
   const ids=rows.map((r:any)=>r.id);
-  if(ids.length)await loadReactions(ids);else setReactions({});
+  // Decorations hydrate independently; neither stalls history nor waits on the other.
   if(ids.length){
-   const{data:st}=await db.from("community_message_stars").select("message_id").in("message_id",ids);
-   if(request!==messageLoadSeq.current)return;
-   setStarredIds(new Set((st||[]).map((r:any)=>r.message_id)));
-  }else setStarredIds(new Set());
+   void loadReactions(ids).catch(()=>{});
+   void (async()=>{
+    const stars=new Set<string>();
+    for(let offset=0;offset<ids.length;offset+=100){
+     const {data,error}=await db.from("community_message_stars").select("message_id").in("message_id",ids.slice(offset,offset+100));
+     if(!active()||error)return;
+     (data||[]).forEach((r:any)=>stars.add(r.message_id));
+    }
+    if(active())setStarredIds(stars);
+   })().catch(()=>{});
+  }else {setReactions({});setStarredIds(new Set());}
   const myId=uid||me?.id;
   if(ids.length&&myId){
    const fromOthers=rows.filter((r:any)=>r.sender_id!==myId&&!r.deleted_at).map((r:any)=>r.id);
@@ -468,7 +521,7 @@ export default function CommunityV2(){
    if(request!==messageLoadSeq.current)return;
   }
 
-  if(wasNearBottom)setTimeout(()=>{if(request===messageLoadSeq.current)end.current?.scrollIntoView({behavior:"smooth"})},30);
+  if(wasNearBottom&&(!scroller||scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop<80))setTimeout(()=>{if(request===messageLoadSeq.current)end.current?.scrollIntoView({behavior:"smooth"})},30);
  },[me?.id,loadSenders,loadReactions]);
 
  const [sessionCheckFailed,setSessionCheckFailed]=useState(false);
@@ -581,6 +634,12 @@ export default function CommunityV2(){
  },[selected?.id,me?.id,loadMsgs,loadReactions]);
 
  // Only a message visible in the foreground chat counts as read.
+ useLayoutEffect(()=>{
+  const pending=historyAnchor.current;historyAnchor.current=null;
+  if(!pending||pending.group!==selected?.id||!groupScroll.current)return;
+  const node=msgRefs.current[pending.id];
+  if(node)groupScroll.current.scrollTop+=node.getBoundingClientRect().top-pending.top;
+ },[msgs,selected?.id]);
  const initialReceiptScroll=useRef<string|null>(null);
  useLayoutEffect(()=>{
   const group=selected?.id;
@@ -769,20 +828,20 @@ export default function CommunityV2(){
     const b=await fetch(g.avatar).then(r=>r.blob());
     const imagePath=`${me.id}/groups/${crypto.randomUUID()}.jpg`;
     const{error:uploadError}=await supabase.storage.from("community-media").upload(imagePath,b,{contentType:b.type||"image/jpeg"});
-    if(uploadError){toast(uploadError.message||actionFailedLabel);return false}
+    if(uploadError){toast(actionFailedLabel);return false}
     path=imagePath;
    }
 
    const {data:groupId,error}=await supabase.rpc("community_create_group", {
     _id:g.id,_name:g.name,_description:g.subtitle,_avatar:path??null,_members:[],
    });
-   if(error||!groupId){toast(error?.message||actionFailedLabel);return false}
+   if(error||!groupId){toast(actionFailedLabel);return false}
    await loadGroups(me.id);
    setSelected({...g,id:groupId,avatar:undefined,avatarKey:path,role:"owner",memberCount:1});
    setInfo(true);setMembersModal("add");
    return true;
   } catch(e){
-   toast(e instanceof Error?e.message:actionFailedLabel);
+   toast(actionFailedLabel);
    return false;
   }
  };
@@ -1103,7 +1162,7 @@ export default function CommunityV2(){
    const{error}=await db.from("community_reports").insert({reporter_id:me.id,reported_user_id:reportFor.sender_id,message_id:reportFor.id,group_id:selected?.id||null,reason:reportReason,details:reportNote.trim()||null,status:"pending"});
    if(error)throw error;
    setReportFor(null);setReportNote("");setReportReason("harassment");toast(t.reportSent);
-  }catch(error){toast(error instanceof Error?error.message:actionFailedLabel)}
+  }catch(error){toast(actionFailedLabel)}
   finally{setBusyMod(false)}
  };
  const confirmBlock=async()=>{
@@ -1115,12 +1174,12 @@ export default function CommunityV2(){
    if(error)throw error;
    setBlocks(v=>Array.from(new Set([...v,target])));
    setBlockFor(null);toast(t.blockedDone);
-  }catch(error){toast(error instanceof Error?error.message:actionFailedLabel)}
+  }catch(error){toast(actionFailedLabel)}
   finally{setBusyMod(false)}
  };
- const memberUpdate=async(ch:any)=>{if(!selected||!me)return;const{muted,archived,mutedUntil}=ch;const safe:any={};if(muted!==undefined)safe.muted=muted;if(archived!==undefined)safe.archived=archived;if(mutedUntil!==undefined)safe.muted_until=mutedUntil;if(!Object.keys(safe).length)return;const{error}=await db.from("community_group_members").update(safe).eq("group_id",selected.id).eq("user_id",me.id);if(error){toast(error.message||actionFailedLabel);return}setSelected(s=>s?{...s,...ch}:s);setGroups(v=>v.map(g=>g.id===selected.id?{...g,...ch}:g));toast(savedLabel)};
- const saveGroup=async()=>{if(!selected||!canManageGroup(selected))return;const nextName=name.trim()||selected.name;const nextDesc=desc.trim();const{data,error}=await db.from("community_groups").update({name:nextName,description:nextDesc,updated_at:new Date().toISOString()}).eq("id",selected.id).select("id").maybeSingle();if(error||!data){toast(error?.message||t.noPermission);return}setSelected(s=>s?{...s,name:nextName,description:nextDesc,subtitle:nextDesc||s.subtitle}:s);setGroups(v=>v.map(g=>g.id===selected.id?{...g,name:nextName,description:nextDesc,subtitle:nextDesc||g.subtitle}:g));setEdit(false);toast(savedLabel)};
- const changePhoto=async(f?:File)=>{if(!f||!selected||!me||!canManageGroup(selected))return;if(!["image/jpeg","image/png","image/webp","image/gif"].includes(f.type)||f.size>10*1024*1024){toast(L("Choose an image under 10 MB.","Elige una imagen de menos de 10 MB.","Escolha uma imagem com menos de 10 MB."));return}const ext=f.type==="image/png"?"png":f.type==="image/webp"?"webp":f.type==="image/gif"?"gif":"jpg";const path=`${me.id}/groups/${selected.id}-${Date.now()}-${crypto.randomUUID()}.${ext}`;const{error:uploadError}=await supabase.storage.from("community-media").upload(path,f,{contentType:f.type,upsert:false});if(uploadError){toast(uploadError.message||actionFailedLabel);return}const{data:updated,error:updateError}=await db.from("community_groups").update({avatar_url:path}).eq("id",selected.id).select("id").maybeSingle();if(updateError||!updated){void supabase.storage.from("community-media").remove([path]);toast(updateError?.message||t.noPermission);return}const url=protectedCommunityMedia?undefined:await signed(path);setSelected(s=>s?.id===selected.id?{...s,avatar:url,avatarKey:path}:s);setGroups(v=>v.map(g=>g.id===selected.id?{...g,avatar:url,avatarKey:path}:g));toast(photoUpdatedLabel)};
+ const memberUpdate=async(ch:any)=>{if(!selected||!me)return;const{muted,archived,mutedUntil}=ch;const safe:any={};if(muted!==undefined)safe.muted=muted;if(archived!==undefined)safe.archived=archived;if(mutedUntil!==undefined)safe.muted_until=mutedUntil;if(!Object.keys(safe).length)return;const{error}=await db.from("community_group_members").update(safe).eq("group_id",selected.id).eq("user_id",me.id);if(error){toast(actionFailedLabel);return}setSelected(s=>s?{...s,...ch}:s);setGroups(v=>v.map(g=>g.id===selected.id?{...g,...ch}:g));toast(savedLabel)};
+ const saveGroup=async()=>{if(!selected||!canManageGroup(selected))return;const nextName=name.trim()||selected.name;const nextDesc=desc.trim();const{data,error}=await db.from("community_groups").update({name:nextName,description:nextDesc,updated_at:new Date().toISOString()}).eq("id",selected.id).select("id").maybeSingle();if(error||!data){toast(error?.code==="42501"||!error?t.noPermission:actionFailedLabel);return}setSelected(s=>s?{...s,name:nextName,description:nextDesc,subtitle:nextDesc||s.subtitle}:s);setGroups(v=>v.map(g=>g.id===selected.id?{...g,name:nextName,description:nextDesc,subtitle:nextDesc||g.subtitle}:g));setEdit(false);toast(savedLabel)};
+ const changePhoto=async(f?:File)=>{if(!f||!selected||!me||!canManageGroup(selected))return;if(!["image/jpeg","image/png","image/webp","image/gif"].includes(f.type)||f.size>10*1024*1024){toast(L("Choose an image under 10 MB.","Elige una imagen de menos de 10 MB.","Escolha uma imagem com menos de 10 MB."));return}const ext=f.type==="image/png"?"png":f.type==="image/webp"?"webp":f.type==="image/gif"?"gif":"jpg";const path=`${me.id}/groups/${selected.id}-${Date.now()}-${crypto.randomUUID()}.${ext}`;const{error:uploadError}=await supabase.storage.from("community-media").upload(path,f,{contentType:f.type,upsert:false});if(uploadError){toast(actionFailedLabel);return}const{data:updated,error:updateError}=await db.from("community_groups").update({avatar_url:path}).eq("id",selected.id).select("id").maybeSingle();if(updateError||!updated){void supabase.storage.from("community-media").remove([path]);toast(updateError?.code==="42501"||!updateError?t.noPermission:actionFailedLabel);return}const url=protectedCommunityMedia?undefined:await signed(path);setSelected(s=>s?.id===selected.id?{...s,avatar:url,avatarKey:path}:s);setGroups(v=>v.map(g=>g.id===selected.id?{...g,avatar:url,avatarKey:path}:g));toast(photoUpdatedLabel)};
  const deleteGroupNow=async()=>{
   if(!selected||!me||!canDeleteGroup(selected))return;
   const {data,error}=await db.from("community_groups").delete().eq("id",selected.id).select("id").maybeSingle();
@@ -1217,7 +1276,7 @@ export default function CommunityV2(){
    setInfo(false);
    setSelected(target);
    if(d.call)openCall({groupId:target.id,name:target.name,userId:user.id,userName:user.name||t.member,userAvatar:user.avatar,language:lang,notifyOnStart:false});
-   if(d.messageId)window.setTimeout(()=>{if(selectedGroupIdRef.current===target.id&&inboxUid.current===user.id)jumpToMsg(d.messageId!)},900);
+   if(d.messageId)setNotificationMessage({group:target.id,uid:user.id,id:d.messageId});
   })().catch(()=>{if(!cancelled&&inboxUid.current===user.id)setPendingDeepLink(null)});
   return()=>{cancelled=true};
  },[pendingDeepLink,groups,freshMembership,access,me,lang,t.member,openCall,loadGroups]);
@@ -1230,7 +1289,7 @@ export default function CommunityV2(){
   if(!selected||!canManageGroup(selected)){toast(t.noPermission);return}
   const next=m.pinned_at?null:new Date().toISOString();
   const{error}=await db.from("community_messages").update({pinned_at:next}).eq("id",m.id);
-  if(error){toast(/NO_PERMISSION/.test(error.message||"")?t.noPermission:(error.message||actionFailedLabel));return}
+  if(error){toast(/NO_PERMISSION/.test(error.message||"")?t.noPermission:(actionFailedLabel));return}
   setMsgs(v=>v.map(x=>x.id===m.id?{...x,pinned_at:next}:x));
   if(next)dispatchPush({kind:"pinned",message_id:m.id});
   toast(next?pinnedDoneLabel:unpinnedDoneLabel);
@@ -1242,6 +1301,15 @@ export default function CommunityV2(){
   el.scrollIntoView({behavior:"smooth",block:"center"});
   setHighlightMsg(id);window.setTimeout(()=>setHighlightMsg(h=>h===id?null:h),1600);
  };
+
+ useEffect(()=>{
+  if(!notificationMessage)return;
+  const {group,uid,id}=notificationMessage;
+  if(me?.id!==uid||selected?.id!==group){setNotificationMessage(null);return;}
+  if(!msgRefs.current[id])return;
+  jumpToMsg(id);
+  setNotificationMessage(null);
+ },[notificationMessage,selected?.id,me?.id,msgs]);
 
  // ---- mute durations ----
  const muteFor=async(hours:number|null)=>{
@@ -1324,19 +1392,20 @@ export default function CommunityV2(){
  }, [access, activeRoomId, prayerObserverId, watchedPrayerGroups, voiceChannelClosed]);
 
  const generalPrayerWasLive = useRef<boolean | null>(null);
+ const [generalPresenceReady,setGeneralPresenceReady]=useState(false);
  const generalPrayerNotice = L("The general prayer room is live", "La sala general de oración está en vivo", "A sala geral de oração está ao vivo");
  const generalPrayerNoticeRef=useRef(generalPrayerNotice);
  generalPrayerNoticeRef.current=generalPrayerNotice;
  const generalPrayerLive = connectedRoomId === GENERAL_PRAYER_ROOM_ID ||
    (managedPrayerSessions?!!roomStatuses?.[GENERAL_PRAYER_ROOM_ID]?.active_id:(liveRooms[GENERAL_PRAYER_ROOM_ID] ?? 0)>0);
- const canStartGeneral=!managedPrayerSessions||roomStatuses?.[GENERAL_PRAYER_ROOM_ID]?.can_start===true;
+ const canStartGeneral=managedPrayerSessions?roomStatuses?.[GENERAL_PRAYER_ROOM_ID]?.can_start===true:isOwner;
  const openGeneralPrompt=()=>{
   if(!me?.id)return;
-  if(managedPrayerSessions&&generalPrayerLive){
+  if(generalPrayerLive){
    openCall({groupId:GENERAL_PRAYER_ROOM_ID,name:GENERAL_PRAYER_ROOM_NAME,userId:me.id,userName:me.name||t.member,userAvatar:me.avatar,language:lang,notifyOnStart:false});
    return;
   }
-  if(!canStartGeneral)return;
+  if(!canStartGeneral){communityToast.info(L("No prayer room is live right now.","No hay una sala de oración en vivo en este momento.","Não há uma sala de oração ao vivo no momento."));return;}
   setGeneralInviteMode("none");setGeneralInviteGroups([]);setGeneralCallPrompt(true);
  };
  useEffect(() => {
@@ -1344,6 +1413,8 @@ export default function CommunityV2(){
   const id = GENERAL_PRAYER_ROOM_ID;
   let stopped = false;
   let watch: ReturnType<typeof supabase.channel> | undefined;
+  setGeneralPresenceReady(false);
+  const deadline=window.setTimeout(()=>{if(!stopped)setGeneralPresenceReady(true);},3500);
   const updateCount = (id: string, count: number) => {
    if (!stopped) setLiveRooms(current => current[id] === count ? current : { ...current, [id]: count });
   };
@@ -1360,6 +1431,8 @@ export default function CommunityV2(){
      .filter(([key, entries]) => /^[a-f0-9-]{36}$/i.test(key) && entries.length > 0).map(([key]) => key).sort();
     const count = ids.length;
     if (!stopped) {
+     clearTimeout(deadline);
+     setGeneralPresenceReady(true);
      if (count > 0 && generalPrayerWasLive.current === false && pushPreferred()) {
       communityToast.info(generalPrayerNoticeRef.current, { id: GENERAL_PRAYER_ROOM_ID });
      }
@@ -1372,6 +1445,7 @@ export default function CommunityV2(){
   })().catch(() => {});
   return () => {
    stopped = true;
+   clearTimeout(deadline);
    setLiveRooms({});
    setLivePrayerIds([]);
    if (watch) voiceChannelClosed.current = Promise.all([voiceChannelClosed.current, supabase.removeChannel(watch)]);
@@ -1425,10 +1499,11 @@ export default function CommunityV2(){
  useEffect(()=>{
   if(access!=="approved"||!me?.id||location.state?.openGeneralPrayerPrompt!==true)return;
   if(managedPrayerSessions&&!roomStatuses)return;
+  if(!managedPrayerSessions&&!canStartGeneral&&!generalPrayerLive&&!generalPresenceReady)return;
   openGeneralPrompt();
   const {openGeneralPrayerPrompt: _consumed, ...state}=location.state;
   navigate(location.pathname+location.search+location.hash,{replace:true,state});
- },[access,me?.id,location,navigate,roomStatuses,generalPrayerLive,canStartGeneral]);
+ },[access,me?.id,location,navigate,roomStatuses,generalPrayerLive,canStartGeneral,generalPresenceReady]);
 
  const listPull=usePullToRefresh(async()=>{if(me?.id){setInvitationVersion(n=>n+1);await loadGroups(me.id,true);}},access==="approved"&&!selected);
  const groupPull=usePullToRefresh(async()=>{const s=groupRefreshRef.current;if(s&&s.id===selected?.id&&s.uid===me?.id)await s.refreshAndWait();},access==="approved"&&!!selected&&!info);
@@ -1670,12 +1745,7 @@ export default function CommunityV2(){
   {confirmDel&&<div className="fixed inset-0 z-50 bg-black/80 grid place-items-center px-8" onClick={()=>setConfirmDel(null)}><div onClick={e=>e.stopPropagation()} className="w-full max-w-sm rounded-3xl bg-zinc-950 border border-white/10 p-6"><b className="text-lg">{t.deleteMsg}</b><div className="mt-6 flex gap-3"><button onClick={()=>setConfirmDel(null)} className="flex-1 h-12 rounded-2xl bg-zinc-900">{t.cancel}</button><button onClick={()=>deleteMsg(confirmDel)} className="flex-1 h-12 rounded-2xl bg-red-500 text-black font-black">{t.delete}</button></div></div></div>}
  </div>;
 
- return <div className="fixed inset-0 bg-background text-foreground overflow-hidden pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]" style={{paddingTop:"env(safe-area-inset-top)",paddingBottom:"env(safe-area-inset-bottom)"}}><div className="max-w-xl mx-auto h-full bg-background flex flex-col"><header className="shrink-0 px-4 pt-3 pb-3 border-b border-border"><div className="flex items-center justify-between gap-3"><div className="flex items-center gap-3 min-w-0"><button onClick={goBack} aria-label={t.back} className="w-10 h-10 rounded-full bg-secondary grid place-items-center shrink-0"><ArrowLeft className="w-5 h-5"/></button><span role="img" aria-label="Prayer & Fire" className="w-11 h-11 shrink-0 rounded-full border border-[#E5BB70]/60 bg-[#5C061F] grid place-items-center"><img src={brandLogo} alt="" className="h-full w-full rounded-full object-cover" /></span><div className="flex-1 min-w-0"><div className="text-[10px] tracking-[.2em] text-[#E5BB70] font-bold">PRAYER &amp; FIRE</div><h1 className="truncate text-lg font-bold leading-tight">{t.title}</h1>{me&&<div className="text-xs text-muted-foreground truncate">{me.name||t.member}</div>}</div></div><div className="flex items-center gap-1 shrink-0">{(generalPrayerLive||canStartGeneral)&&<button type="button"
-   aria-label={generalPrayerLive ? `${GENERAL_PRAYER_ROOM_NAME} · ${generalPrayerNotice}` : GENERAL_PRAYER_ROOM_NAME}
-   onClick={openGeneralPrompt}
-   className={`grid size-9 shrink-0 place-items-center rounded-full bg-secondary ${generalPrayerLive ? "text-emerald-600 dark:text-emerald-400 motion-safe:animate-pulse" : "text-[#D5AD6C]"}`}>
-   <Phone className="size-5" aria-hidden="true" />
-  </button>}<button onClick={()=>setPushSheet(true)} aria-label={pushSettingsLabel} className="w-9 h-9 rounded-full bg-secondary text-[#D5AD6C] grid place-items-center"><Bell className="w-5 h-5"/></button>
+ return <div className="fixed inset-0 bg-background text-foreground overflow-hidden pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]" style={{paddingTop:"env(safe-area-inset-top)",paddingBottom:"env(safe-area-inset-bottom)"}}><div className="max-w-xl mx-auto h-full bg-background flex flex-col"><header className="shrink-0 px-4 pt-3 pb-3 border-b border-border"><div className="flex items-center justify-between gap-3"><div className="flex items-center gap-3 min-w-0"><button onClick={goBack} aria-label={t.back} className="w-10 h-10 rounded-full bg-secondary grid place-items-center shrink-0"><ArrowLeft className="w-5 h-5"/></button><span role="img" aria-label="Prayer & Fire" className="w-11 h-11 shrink-0 rounded-full border border-[#E5BB70]/60 bg-[#5C061F] grid place-items-center"><img src={brandLogo} alt="" className="h-full w-full rounded-full object-cover" /></span><div className="flex-1 min-w-0"><div className="text-[10px] tracking-[.2em] text-[#E5BB70] font-bold">PRAYER &amp; FIRE</div><h1 className="truncate text-lg font-bold leading-tight">{t.title}</h1>{me&&<div className="text-xs text-muted-foreground truncate">{me.name||t.member}</div>}</div></div><div className="flex items-center gap-1 shrink-0"><button onClick={()=>setPushSheet(true)} aria-label={pushSettingsLabel} className="w-9 h-9 rounded-full bg-secondary text-[#D5AD6C] grid place-items-center"><Bell className="w-5 h-5"/></button>
  {canCreate&&<button type="button" onClick={()=>setCreate(true)} aria-label={L("New group","Nuevo grupo","Novo grupo")} className="grid size-11 place-items-center rounded-full text-[#D5AD6C]"><Plus size={20}/></button>}
  <button type="button" onClick={() => setCommunityMenu(true)} aria-label={t.options} className="grid size-10 place-items-center rounded-full text-[#D5AD6C]"><MoreHorizontal size={20} /></button>
  </div></div></header>
@@ -1708,7 +1778,7 @@ export default function CommunityV2(){
    <AlertDialogFooter>
     <AlertDialogCancel>{L("Cancel", "Cancelar", "Cancelar")}</AlertDialogCancel>
     <AlertDialogAction disabled={generalInviteMode === "groups" && !generalInviteGroups.length} className="bg-emerald-700 text-white hover:bg-emerald-800" onClick={() => {
-     if (me?.id&&(!managedPrayerSessions||generalPrayerLive||canStartGeneral)) openCall({ startRoom:!generalPrayerLive, groupId: GENERAL_PRAYER_ROOM_ID, name: GENERAL_PRAYER_ROOM_NAME, userId: me.id, userName: me.name || t.member, userAvatar: me.avatar, language: lang, inviteGroupIds: isStaff ? generalInviteMode === "global" ? null : generalInviteMode === "groups" ? generalInviteGroups : undefined : undefined });
+     if (me?.id&&(generalPrayerLive||canStartGeneral)) openCall({ startRoom:!generalPrayerLive, groupId: GENERAL_PRAYER_ROOM_ID, name: GENERAL_PRAYER_ROOM_NAME, userId: me.id, userName: me.name || t.member, userAvatar: me.avatar, language: lang, inviteGroupIds: isStaff ? generalInviteMode === "global" ? null : generalInviteMode === "groups" ? generalInviteGroups : undefined : undefined });
     }}>
      {activeRoomId === GENERAL_PRAYER_ROOM_ID
       ? L("Return to prayer call", "Volver a la llamada de oración", "Voltar à chamada de oração")

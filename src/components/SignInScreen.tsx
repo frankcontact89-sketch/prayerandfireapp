@@ -137,7 +137,7 @@ export function SignInScreen({ setUser, t, currentLanguage = "en", authRestoreFa
           try {
             await runAuth((supabase as any)
               .from("profiles")
-              .upsert({ id: data.user.id, username: normalizedName, email: normalizedEmail }, { onConflict: "id" }));
+              .insert({ id: data.user.id, username: normalizedName, email: normalizedEmail }));
           } catch {}
           setUser(data.user);
           toast({ title: t("welcome"), description: t("accountCreatedSuccessfully") });

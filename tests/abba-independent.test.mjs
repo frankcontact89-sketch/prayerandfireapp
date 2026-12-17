@@ -163,11 +163,19 @@ test("Academy app opens and navigates linked enrollment, resolves media and relo
         import React from "react";
         import { createRoot } from "react-dom/client";
         import { AbbaAcademyPortalScreen } from "./src/components/ChristianLibraryScreen";
+        import { AppLanguageProvider, useAppLanguage } from "./src/lib/app-language";
         const root = createRoot(document.getElementById("root"));
-        root.render(<AbbaAcademyPortalScreen onBack={() => {}} language="en" />);
+        let selectLanguage;
+        function AcademyFixture() {
+          const {language,setLanguage} = useAppLanguage();
+          selectLanguage = setLanguage;
+          return <AbbaAcademyPortalScreen onBack={() => {}} language={language} />;
+        }
+        root.render(<AppLanguageProvider><AcademyFixture /></AppLanguageProvider>);
+        export const changeLanguage = value => selectLanguage(value);
         export const unmount = () => root.unmount();
       ` },
-      bundle: true, platform: "node", outfile, format: "cjs",
+      bundle: true, platform: "node", outfile, format: "cjs", jsx: "automatic",
       define: { "import.meta.env.VITE_SUPABASE_URL": JSON.stringify(appUrl), "import.meta.env.VITE_PF_ISOLATED_STAGE": JSON.stringify("0") },
       plugins: [{ name: "mock-supabase-session", setup(plugin) {
         plugin.onResolve({ filter: /^@\/integrations\/supabase\/client$/ }, () => ({ path: "fixture", namespace: "test-auth" }));
@@ -211,12 +219,35 @@ test("Academy app opens and navigates linked enrollment, resolves media and relo
     await until(() => rows.abba_lesson_progress.some(row => row.last_position_seconds === 31), "Playback position was not saved");
     (await button("Mark lesson complete")).click();
     await until(() => document.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow") === "50", "Progress was not reloaded");
+    const stablePlayer = document.querySelector("video");
+    for (const [language, label] of [["es","Actualizar curso y progreso"],["pt","Atualizar curso e progresso"],["en","Refresh course and progress"]]) {
+      ui.changeLanguage(language);
+      await until(() => [...document.querySelectorAll("button")].some(el=>el.getAttribute("aria-label")===label), "Language did not update the open lesson");
+      assert.equal(document.querySelector("video"),stablePlayer,"changing language must keep playback mounted");
+      assert.equal(document.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow"),"50");
+      assert.equal(globalThis.fixtureAcademySession.user.id,appUser);
+    }
     (await button("Next lesson")).click();
     await until(() => document.querySelector("h3")?.textContent === "Fixture second", "Next lesson did not open");
     (await button("Previous lesson")).click();
     await until(() => document.body.textContent.includes("0:31"), "Saved position was not shown on return");
     assert.equal(document.body.textContent.includes("Fixture locked"), false);
+    const unauthorized = { ...auth, Authorization: `Bearer ${otherSession}` };
+    for (const action of [
+      { action: "lesson_content", lesson_id: first.id },
+      { action: "save_position", lesson_id: first.id, position_seconds: 99 },
+      { action: "complete_lesson", lesson_id: second.id },
+    ]) {
+      const reply = await request(url, {method:"POST", headers: unauthorized, body: JSON.stringify(action)});
+      assert.deepEqual(await reply.json(), {status:"link_required",courses:[course]});
+    }
+    assert.equal(rows.abba_lesson_progress.length, 1);
+    assert.equal(rows.abba_lesson_progress[0].last_position_seconds, 31);
+
     const activeVideo = await until(() => document.querySelector("video"), "Missing restored video");
+    Object.defineProperty(activeVideo, "duration", { value: 120 });
+    activeVideo.dispatchEvent(new dom.window.Event("loadedmetadata"));
+    assert.equal(activeVideo.currentTime, 31, "Returning to the lesson should apply the saved position to the player");
     const originalAttachments = first.attachments;
     const refresh = () => document.querySelector('button[aria-label="Refresh course and progress"]')?.click();
     assert.ok(document.querySelector('a[href*="audio.wav"]'));
@@ -236,7 +267,7 @@ test("Academy app opens and navigates linked enrollment, resolves media and relo
     await until(() => captured, "The refreshed media request never reached the fixture");
     enrollment.expires_at = "2000-01-01T00:00:00Z";
     refresh();
-    await until(() => document.body.textContent.includes("no active Academy enrollment"), "Revocation did not return to the public catalog");
+    await until(() => document.body.textContent.includes("Welcome to ABBA Academy"), "Revocation did not return to the public catalog");
     held.release();
     await sleep(40);
     assert.equal(document.querySelector("video"), null);

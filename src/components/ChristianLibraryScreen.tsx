@@ -165,7 +165,7 @@ export function ChristianLibraryScreen({ onBack, language, onOpenArticle, onNavi
                       "Biblioteca de Línguas Bíblicas")}
                   </div>
                   <div className="text-sm text-zinc-400 mt-0.5">
-                    {wordsCount} {L(language, "entries", "entradas", "entradas")}
+                    {wordsCount} {wordsCount === 1 ? L(language, "entry", "entrada", "entrada") : L(language, "entries", "entradas", "entradas")}
                   </div>
                 </div>
                 <ChevronRight className="w-5 h-5 text-[#E5BB70]/70" />
@@ -466,10 +466,10 @@ export function AbbaAcademyPortalScreen({ onBack, language }: { onBack: () => vo
   };
 
   return (
-    <section {...academyPull.bind} className="relative min-h-[70vh] bg-[#071A34] px-5 py-8 text-white" aria-label="ABBA Academy">
+    <section {...academyPull.bind} className="relative min-h-full w-full bg-[#071A34] px-4 py-6 text-white sm:px-5 sm:py-8" aria-label="ABBA Academy">
       <PullRefreshIndicator refreshing={academyPull.refreshing} pull={academyPull.pull} />
       <div className="mx-auto max-w-2xl">
-        <div className="mb-6 flex items-center justify-between gap-3">
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">
             <img src="/abba-academy-official-logo.webp" width={320} height={213} alt="" className="w-14 shrink-0 rounded-md" />
             <h1 className="text-xl font-semibold tracking-wide text-[#D9BD81]">ABBA Academy</h1>
@@ -478,7 +478,7 @@ export function AbbaAcademyPortalScreen({ onBack, language }: { onBack: () => vo
             if (selectedLesson) setSelectedLesson(null);
             else if (selectedCourse) setSelectedCourse(null);
             else onBack();
-          }} className="rounded-lg border border-[#365D87] px-3 py-2 text-sm text-white hover:bg-[#102A4A]"
+          }} className="min-h-11 max-w-full rounded-lg border border-[#365D87] px-3 py-2 text-sm text-white hover:bg-[#102A4A]"
             aria-label={L(language, "Go back", "Regresar", "Voltar")}>
             {selectedLesson
               ? L(language, "All lessons", "Todas las lecciones", "Todas as aulas")
@@ -495,8 +495,13 @@ export function AbbaAcademyPortalScreen({ onBack, language }: { onBack: () => vo
           <div className="rounded-2xl border border-[#365D87] bg-[#102A4A] p-6">
             <GraduationCap className="mb-4 h-10 w-10 text-[#D9BD81]" aria-hidden="true" />
             <h2 className="text-xl font-semibold">
-              {L(language, "Academy access could not be verified", "No se pudo verificar el acceso a la Academia", "Não foi possível verificar o acesso à Academia")}
+              {L(language, "We couldn’t sync your Academy access", "No pudimos sincronizar tu acceso a la Academia", "Não conseguimos sincronizar seu acesso à Academia")}
             </h2>
+            <p className="mt-3 text-sm leading-6 text-slate-200">
+              {L(language, "This doesn’t mean you’re not enrolled. Check your connection and try again.",
+                "Esto no significa que no estés matriculado. Comprueba tu conexión e inténtalo de nuevo.",
+                "Isso não significa que você não esteja matriculado. Verifique sua conexão e tente novamente.")}
+            </p>
             <button type="button" onClick={() => void refreshAcademy()}
               className="mt-5 rounded-lg border border-[#D9BD81] px-4 py-2 text-sm text-[#D9BD81]">
               {L(language, "Try again", "Intentar de nuevo", "Tentar novamente")}
@@ -510,9 +515,9 @@ export function AbbaAcademyPortalScreen({ onBack, language }: { onBack: () => vo
             </h2>
             <p className="mt-3 text-sm leading-6 text-slate-200">
               {L(language,
-                "Your Prayer & Fire session is active. Your Academy account has not been securely linked yet. If you are enrolled, contact Academy support to verify the connection. No second sign-in or payment is needed here.",
-                "Tu sesión de Prayer & Fire está activa. Tu cuenta de la Academia todavía no está vinculada de forma segura. Si ya estás inscrito, solicita a soporte de la Academia que verifique la conexión. Aquí no necesitas iniciar sesión de nuevo ni pagar.",
-                "Sua sessão do Prayer & Fire está ativa. Sua conta da Academia ainda não foi vinculada com segurança. Se já está matriculado, solicite à equipe da Academia a verificação da conexão. Não é necessário entrar novamente nem pagar aqui.")}
+                "If you already have a confirmed enrollment, the Academy team can help link it to your Prayer & Fire account. Your courses and progress will appear here once the accounts are linked.",
+                "Si ya tienes una matrícula confirmada, el equipo de la Academia puede ayudarte a vincularla con tu cuenta de Prayer & Fire. Tus cursos y tu progreso aparecerán aquí una vez que se vinculen las cuentas.",
+                "Se você já tem matrícula confirmada, a equipe da Academia pode ajudar a vinculá-la à sua conta do Prayer & Fire. Seus cursos e seu progresso aparecerão aqui após a vinculação.")}
             </p>
             {courses.length > 0 && (
               <section className="mt-5 space-y-3" aria-label={L(language,
@@ -523,7 +528,6 @@ export function AbbaAcademyPortalScreen({ onBack, language }: { onBack: () => vo
                 {courses.map((course) => (
                   <div key={course.id} className="rounded-lg border border-[#365D87] p-4">
                     <h4 className="font-semibold text-[#D9BD81]">{course.title}</h4>
-                    {course.description && <p className="mt-1 text-sm text-slate-200">{course.description}</p>}
                     <p className="mt-2 text-xs text-slate-300">
                       {L(language,
                         "Course preview only. Lessons require a verified enrollment.",
@@ -567,34 +571,57 @@ export function AbbaAcademyPortalScreen({ onBack, language }: { onBack: () => vo
           </div>
         ) : access.status === "not_enrolled" ? (
           <div className="rounded-2xl border border-[#365D87] bg-[#102A4A] p-6">
-            <h2 className="text-xl font-semibold">{L(language, "Academy courses", "Cursos de la Academia", "Cursos da Academia")}</h2>
-            <p className="mt-3 text-sm text-slate-200">
-              {L(language, "This account has no active Academy enrollment. If you are already enrolled, contact Academy support.",
-                "Esta cuenta no tiene una inscripción activa. Si ya estás inscrito, contacta al equipo de la Academia.",
-                "Esta conta não tem uma matrícula ativa. Se você já está matriculado, entre em contato com a equipe da Academia.")}
+            <GraduationCap className="mb-4 h-10 w-10 text-[#D9BD81]" aria-hidden="true" />
+            <h2 className="text-xl font-semibold">{L(language, "Welcome to ABBA Academy", "Te damos la bienvenida a ABBA Academy", "Boas-vindas à ABBA Academy")}</h2>
+            <p className="mt-3 text-sm leading-6 text-slate-200">
+              {L(language, "We don’t see an active enrollment for this account yet. Once the Academy confirms your enrollment on the account linked to Prayer & Fire, your courses, lessons and progress will appear here.",
+                "Aún no vemos una matrícula activa para esta cuenta. Cuando la Academia confirme tu matrícula en la cuenta vinculada a Prayer & Fire, aquí aparecerán tus cursos, lecciones y progreso.",
+                "Ainda não encontramos matrícula ativa nesta conta. Quando a Academia confirmar sua matrícula na conta vinculada ao Prayer & Fire, seus cursos, aulas e progresso aparecerão aqui.")}
             </p>
-            {courses.map((course) => (
-              <div key={course.id} className="mt-4 rounded-lg border border-[#365D87] p-4">
-                <h3 className="font-semibold text-[#D9BD81]">{course.title}</h3>
-                <p className="mt-1 text-sm text-slate-200">{course.description}</p>
-              </div>
-            ))}
+            {courses.length > 0 && (
+              <section className="mt-5 space-y-2" aria-label={L(language, "Course preview", "Vista previa de cursos", "Prévia dos cursos")}>
+                <h3 className="text-sm font-semibold text-[#D9BD81]">{L(language, "Course preview", "Vista previa de cursos", "Prévia dos cursos")}</h3>
+                <ul className="list-inside list-disc text-sm text-slate-200">
+                  {courses.map((course) => <li key={course.id}>{course.title}</li>)}
+                </ul>
+              </section>
+            )}
+            <button type="button" onClick={() => void refreshAcademy()} disabled={loading}
+              className="mt-5 rounded-lg border border-[#D9BD81] px-4 py-2 text-sm text-[#D9BD81] disabled:opacity-50">
+              {L(language, "Check enrollment again", "Volver a verificar la matrícula", "Verificar matrícula novamente")}
+            </button>
+          </div>
+        ) : courses.length === 0 ? (
+          <div role="status" className="rounded-2xl border border-[#365D87] bg-[#102A4A] p-6">
+            <GraduationCap className="mb-4 h-10 w-10 text-[#D9BD81]" aria-hidden="true" />
+            <h2 className="text-xl font-semibold">{L(language, "Your enrollment is confirmed", "Tu matrícula está confirmada", "Sua matrícula está confirmada")}</h2>
+            <p className="mt-3 text-sm leading-6 text-slate-200">
+              {L(language, "Your courses and lessons will appear here when they’re available.",
+                "Tus cursos y lecciones aparecerán aquí cuando estén disponibles.",
+                "Seus cursos e suas aulas aparecerão aqui quando estiverem disponíveis.")}
+            </p>
+            <button type="button" onClick={() => void refreshAcademy()} disabled={loading}
+              className="mt-5 rounded-lg border border-[#D9BD81] px-4 py-2 text-sm text-[#D9BD81] disabled:opacity-50">
+              {L(language, "Check again", "Verificar de nuevo", "Verificar novamente")}
+            </button>
           </div>
         ) : (
           <div>
             {!activeCourse ? (
               <>
                 <h2 className="mb-4 text-lg font-semibold">{L(language, "My courses", "Mis cursos", "Meus cursos")}</h2>
-                {courses.length === 0 && (
-                  <p role="status" className="rounded-xl border border-[#365D87] p-4 text-sm text-slate-200">
-                    {L(language, "No courses are available for this enrollment.", "No hay cursos disponibles para esta matrícula.", "Não há cursos disponíveis para esta matrícula.")}
-                  </p>
-                )}
                 {courses.map((course) => (
                   <button key={course.id} type="button" onClick={() => setSelectedCourse(course.id)}
                     className="mb-3 block w-full rounded-xl border border-[#365D87] bg-[#102A4A] p-5 text-left">
                     <span className="block font-semibold text-[#D9BD81]">{course.title}</span>
                     <span className="mt-1 block text-sm text-slate-200">{course.description}</span>
+                    {access.status === "enrolled" && (
+                      <span className="mt-2 block text-xs text-slate-200">
+                        {L(language, "Progress", "Progreso", "Progresso")}: {academyCompletionPercent(
+                          access.lessons.filter((lesson) => lesson.course_id === course.id), access.progress,
+                        )}%
+                      </span>
+                    )}
                   </button>
                 ))}
               </>

@@ -5,6 +5,9 @@ import CallKit
 #endif
 import ContactsUI
 import Capacitor
+import Security
+import CryptoKit
+import OSLog
 
 @UIApplicationMain
 class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -51,6 +54,107 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 class PrayerBridgeViewController: CAPBridgeViewController {
     override func capacitorDidLoad() {
         bridge?.registerPluginInstance(PrayerAudioRoutePlugin())
+        bridge?.registerPluginInstance(AdminDeviceProofPlugin())
+    }
+}
+
+// A local Keychain credential is not an administrator role or a PIN grant.
+// Only the server issues a short-lived challenge and verifies the signature.
+@objc(AdminDeviceProofPlugin)
+class AdminDeviceProofPlugin: CAPPlugin, CAPBridgedPlugin {
+    let identifier = "AdminDeviceProofPlugin"
+    let jsName = "AdminDeviceProof"
+    let pluginMethods = [
+        CAPPluginMethod(name: "getOrCreateKey", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "signChallenge", returnType: CAPPluginReturnPromise)
+    ]
+
+    private let queue = DispatchQueue(label: "PrayerFire.adminDeviceKey", qos: .userInitiated)
+    private let domain = "Prayer & Fire administrator device proof v1"
+
+    private struct Unavailable: Error {}
+
+    private func entry(_ account: String) throws -> [String: Any] {
+        guard let uuid = UUID(uuidString: account) else { throw Unavailable() }
+        let tag = Data(("app.prayerfire.admin-device.v1." + uuid.uuidString.lowercased()).utf8)
+        return [
+            kSecClass as String: kSecClassKey,
+            kSecAttrApplicationTag as String: tag,
+            kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
+            kSecAttrTokenID as String: kSecAttrTokenIDSecureEnclave
+        ]
+    }
+
+    private func loadKey(_ account: String, create: Bool) throws -> SecKey {
+        let match = try entry(account)
+        var found: CFTypeRef?
+        var query = match
+        query[kSecReturnRef as String] = true
+        let status = SecItemCopyMatching(query as CFDictionary, &found)
+        if status == errSecSuccess, let found = found, CFGetTypeID(found) == SecKeyGetTypeID() {
+            return found as! SecKey
+        }
+        guard create, status == errSecItemNotFound else { throw Unavailable() }
+        var error: Unmanaged<CFError>?
+        guard let protection = SecAccessControlCreateWithFlags(
+            nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, .privateKeyUsage, &error
+        ) else { throw Unavailable() }
+        let attrs: [String: Any] = [
+            kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
+            kSecAttrKeySizeInBits as String: 256,
+            kSecAttrTokenID as String: kSecAttrTokenIDSecureEnclave,
+            kSecPrivateKeyAttrs as String: [
+                kSecAttrIsPermanent as String: true,
+                kSecAttrApplicationTag as String: match[kSecAttrApplicationTag as String]!,
+                kSecAttrAccessControl as String: protection
+            ]
+        ]
+        guard let key = SecKeyCreateRandomKey(attrs as CFDictionary, &error) else { throw Unavailable() }
+        return key
+    }
+
+    private func publicPoint(_ key: SecKey) throws -> Data {
+        var error: Unmanaged<CFError>?
+        guard let pub = SecKeyCopyPublicKey(key),
+              let bytes = SecKeyCopyExternalRepresentation(pub, &error) as Data?,
+              bytes.count == 65, bytes.first == 4 else { throw Unavailable() }
+        return bytes
+    }
+
+    private func deviceID(_ point: Data) -> String {
+        SHA256.hash(data: point).map { String(format: "%02x", $0) }.joined()
+    }
+
+    @objc func getOrCreateKey(_ call: CAPPluginCall) {
+        guard let account = call.getString("account") else { call.reject("admin_device_unavailable"); return }
+        queue.async {
+            do {
+                let point = try self.publicPoint(self.loadKey(account, create: true))
+                call.resolve(["deviceId": self.deviceID(point), "publicKey": point.base64EncodedString()])
+            } catch { call.reject("admin_device_unavailable") }
+        }
+    }
+
+    @objc func signChallenge(_ call: CAPPluginCall) {
+        guard let account = call.getString("account"),
+              let challenge = call.getString("challenge"), challenge.utf8.count <= 512,
+              let fields = (try? JSONSerialization.jsonObject(with: Data(challenge.utf8))) as? [String],
+              fields.count == 5, fields[0] == domain, UUID(uuidString: account) != nil,
+              fields[1].lowercased() == account.lowercased(), UUID(uuidString: fields[2]) != nil,
+              fields[4].count == 43,
+              fields[4].utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95 })
+              else { call.reject("admin_device_unavailable"); return }
+        queue.async {
+            do {
+                let key = try self.loadKey(account, create: false)
+                guard fields[3] == self.deviceID(try self.publicPoint(key)) else { throw Unavailable() }
+                var error: Unmanaged<CFError>?
+                guard let signature = SecKeyCreateSignature(
+                    key, .ecdsaSignatureMessageX962SHA256, Data(challenge.utf8) as CFData, &error
+                ) as Data? else { throw Unavailable() }
+                call.resolve(["signature": signature.base64EncodedString()])
+            } catch { call.reject("admin_device_unavailable") }
+        }
     }
 }
 
@@ -72,6 +176,8 @@ class PrayerAudioRoutePlugin: CAPPlugin, CAPBridgedPlugin, CNContactViewControll
     ]
 
     private let audio = AVAudioSession.sharedInstance()
+    // Fixed event names only: no room labels, device names, identities or audio.
+    private let audioLifecycle = Logger(subsystem: "org.prayerandfire", category: "PrayerAudioLifecycle")
     private var selectedRoute = "automatic"
     private var voiceAudioPrepared = false
 
@@ -80,6 +186,7 @@ class PrayerAudioRoutePlugin: CAPPlugin, CAPBridgedPlugin, CNContactViewControll
     #if !PF_NO_CALLKIT
     private let callController = CXCallController()
     private var systemCallID: UUID?
+    private var reportedSystemConnection = false
     private var pendingMute: CXSetMutedCallAction?
     private lazy var callProvider: CXProvider = {
         let configuration = CXProviderConfiguration()
@@ -151,6 +258,7 @@ class PrayerAudioRoutePlugin: CAPPlugin, CAPBridgedPlugin, CNContactViewControll
     private func finishSystemCall() {
         pendingMute?.fail()
         pendingMute = nil
+        reportedSystemConnection = false
         systemCallID = nil
     }
 
@@ -162,14 +270,23 @@ class PrayerAudioRoutePlugin: CAPPlugin, CAPBridgedPlugin, CNContactViewControll
 
     func provider(_ provider: CXProvider, perform action: CXStartCallAction) {
         guard action.callUUID == systemCallID else { action.fail(); return }
-        action.fulfill()
-        provider.reportOutgoingCall(with: action.callUUID, connectedAt: Date())
+        do {
+            try configureVoiceAudio()
+            action.fulfill()
+        } catch {
+            action.fail()
+        }
     }
 
     func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) {
         // WKWebView may have tried to play a remote track before CallKit
         // activated output. Let the web bridge retry without touching mute.
-        guard systemCallID != nil else { return }
+        guard let id = systemCallID else { return }
+        audioLifecycle.info("CallKit acquired the audio session")
+        if !reportedSystemConnection {
+            reportedSystemConnection = true
+            provider.reportOutgoingCall(with: id, connectedAt: Date())
+        }
         notifyListeners("systemAudioActivated", data: [:])
     }
 
@@ -196,7 +313,11 @@ class PrayerAudioRoutePlugin: CAPPlugin, CAPBridgedPlugin, CNContactViewControll
     }
 
     func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) {
-        if systemCallID == nil { voiceAudioPrepared = false }
+        audioLifecycle.info("CallKit released the audio session")
+        if systemCallID == nil {
+            clearSelectedAudioRoute()
+            voiceAudioPrepared = false
+        }
     }
 
     #else
@@ -249,19 +370,28 @@ class PrayerAudioRoutePlugin: CAPPlugin, CAPBridgedPlugin, CNContactViewControll
     }
 
     @objc private func routeChanged(_ notification: Notification) {
+        audioLifecycle.info("Audio output route changed")
         notifyListeners("routeChanged", data: [:])
     }
 
     @objc private func interrupted(_ notification: Notification) {
         guard let value = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
               let type = AVAudioSession.InterruptionType(rawValue: value) else { return }
+        if type == .ended { audioLifecycle.info("Audio interruption ended") }
+        else { audioLifecycle.info("Audio interruption began") }
         notifyListeners("interrupted", data: ["ended": type == .ended])
     }
 
-    private func activateVoiceAudio() throws {
+    private func configureVoiceAudio() throws {
         if audio.category != .playAndRecord || audio.mode != .voiceChat {
             try audio.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetooth])
         }
+    }
+
+    private func activateVoiceAudio() throws {
+        try configureVoiceAudio()
+        // While CallKit owns the call, only CallKit activates the session.
+        guard systemCallID == nil else { return }
         try audio.setActive(true)
         voiceAudioPrepared = true
     }
@@ -362,13 +492,19 @@ class PrayerAudioRoutePlugin: CAPPlugin, CAPBridgedPlugin, CNContactViewControll
         } catch { call.reject("Unable to switch audio route") }
     }
 
-    @objc func reset(_ call: CAPPluginCall) {
+    private func clearSelectedAudioRoute() {
         if selectedRoute != "automatic" && audio.category == .playAndRecord {
             try? audio.overrideOutputAudioPort(.none)
             try? audio.setPreferredInput(nil)
         }
         selectedRoute = "automatic"
-        if systemCallID == nil && voiceAudioPrepared {
+    }
+
+    @objc func reset(_ call: CAPPluginCall) {
+        // A signaling retry must not switch a live call off Bluetooth.
+        guard systemCallID == nil else { call.resolve(); return }
+        clearSelectedAudioRoute()
+        if voiceAudioPrepared {
             if (try? audio.setActive(false, options: [.notifyOthersOnDeactivation])) != nil {
                 voiceAudioPrepared = false
             }

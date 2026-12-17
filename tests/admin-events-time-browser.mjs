@@ -26,6 +26,8 @@ test("editing dates from the real admin route preserves instants and rejects inv
     const event={id:"70000000-0000-4000-8000-000000000022",title:"Fixture event",event_date:"2026-12-15T23:30:45Z",is_online:true,is_active:true};
     const writes=[];
     let refuseUpdate=false;
+    let attendeeReads=0;
+    let legacyNamesOnly=true;
     const notices=[];
     const logged=[];
     page.on("console",message=>logged.push(message.text()));
@@ -51,13 +53,22 @@ test("editing dates from the real admin route preserves instants and rejects inv
         Object.assign(event,patch);
         return route.fulfill({status:200,headers,json:{id:event.id}});
       }
+      if(name==="admin_event_attendee_profiles"&&method==="POST"){
+        assert.deepEqual(req.postDataJSON(),{p_event_id:event.id});
+        attendeeReads++;
+        if (legacyNamesOnly) return route.fulfill({status:404,headers,json:{code:"PGRST202",message:"Fixture rollout missing RPC"}});
+        return route.fulfill({status:200,headers,json:[{id:"fixture-rsvp",user_id:owner,created_at:event.event_date,username:"Fixture attendee",email:"authorized-fixture@example.invalid"}]});
+      }
+      if(name==="profiles"){
+        assert.doesNotMatch(url.searchParams.get("select")??"",/email|\*/);
+      }
       if(name==="notifications"&&method==="POST"){
         notices.push(req.postDataJSON());
         assert.equal(url.searchParams.get("select"),"id");
         return route.fulfill({status:200,headers,json:notices.length===1?null:{id:"simulated-notice"}});
       }
       if(!["GET","HEAD"].includes(method))assert.fail(`Unexpected write to ${name}`);
-      const rows={user,profiles:[{id:owner,username:"Fixture owner"}],user_roles:[{role:"admin"}],events:[event]};
+      const rows={user,profiles:[{id:owner,username:"Fixture owner"}],user_roles:[{role:"admin"}],events:[event],event_rsvps:[{id:"fixture-rsvp",user_id:owner,created_at:event.event_date}]};
       let json=rows[name]??[];
       if(req.headers().accept?.includes("vnd.pgrst.object")&&Array.isArray(json))json=json[0]??null;
       return route.fulfill({status:200,headers,...(method==="HEAD"?{}:{json})});
@@ -66,6 +77,15 @@ test("editing dates from the real admin route preserves instants and rejects inv
     await page.getByRole("button",{name:"Profile",exact:true}).click({timeout:6000});
     await page.getByRole("button",{name:"Admin Panel",exact:true}).click({timeout:6000});
     await page.getByRole("tab",{name:"Events",exact:true}).click();
+    await page.getByRole("button",{name:/^Attendees /}).click();
+    await page.getByRole("dialog").getByText("Fixture owner",{exact:true}).waitFor();
+    assert.equal(await page.getByRole("dialog").getByText("authorized-fixture@example.invalid",{exact:true}).count(),0);
+    await page.getByRole("dialog").getByRole("button",{name:"Close",exact:true}).click();
+    legacyNamesOnly=false;
+    await page.getByRole("button",{name:/^Attendees /}).click();
+    await page.getByRole("dialog").getByText("authorized-fixture@example.invalid",{exact:true}).waitFor();
+    assert.equal(attendeeReads,2);
+    await page.getByRole("dialog").getByRole("button",{name:"Close",exact:true}).click();
     const edit=()=>page.getByRole("button",{name:"Edit",exact:true}).click();
     const dialog=page.getByRole("dialog");
     const when=dialog.locator('input[type="datetime-local"]');

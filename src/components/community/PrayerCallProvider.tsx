@@ -56,7 +56,7 @@ export default function PrayerCallProvider({ children }: { children: ReactNode }
   const t = (en: string, es: string, pt: string) => language === "es" ? es : language === "pt" ? pt : en;
   return <CallContext.Provider value={{ activeRoomId: call?.groupId, connectedRoomId: call?.groupId === connectedRoomId ? connectedRoomId : undefined, openCall, closeGroupCall, channelClosed, setMinimizedCallHost }}>
     {children}
-    {call && <VoiceRoom key={call.groupId} {...call} language={language} channelClosed={channelClosed} minimized={minimized} minimizedCallHost={minimizedCallHost} onConnectedRoomChange={setConnectedRoomId}
+    {call && <VoiceRoom key={`${call.userId}:${call.groupId}:${call.sessionId ?? ""}`} {...call} language={language} channelClosed={channelClosed} minimized={minimized} minimizedCallHost={minimizedCallHost} onConnectedRoomChange={setConnectedRoomId}
       onMinimize={() => setMinimized(true)} onRestore={() => setMinimized(false)} onClose={() => setCall(null)} />}
     <AlertDialog open={!!pending} onOpenChange={open => { if (!open) setPending(null); }}>
       <AlertDialogContent className="z-[190]">

@@ -1,4 +1,4 @@
-import {PrivateGroupInviteAdmin} from "./PrivateGroupInvites";
+import {isMissingMembershipRpc, PrivateGroupInviteAdmin} from "./PrivateGroupInvites";
 import {useMemo,useRef,useState} from "react";
 import {ArrowLeft, Phone, Share2, User} from "lucide-react";
 import {Share} from "@capacitor/share";
@@ -8,8 +8,8 @@ import {supabase} from "@/integrations/supabase/client";
 const db=supabase as unknown as {rpc(name:string,args:Record<string,unknown>):PromiseLike<{data:unknown;error:unknown}>};
 const validId=(s:unknown):s is string=>typeof s==="string"&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(s);
 const flag=(iso:string)=>Array.from(iso,ch=>String.fromCodePoint(127397+ch.charCodeAt(0))).join("");
-type Found={confirmation:string;name:string;avatar:string|null;verified:boolean};
-type Stage="idle"|"busy"|"found"|"unavailable"|"limited"|"already"|"error"|"added"|"invited";
+type Found={confirmation:string;name:string;avatar:string|null};
+type Stage="idle"|"busy"|"found"|"unavailable"|"limited"|"already"|"error"|"not-configured"|"invited";
 function safeAvatar(value:unknown):string|null {
  if(typeof value!=="string")return null;
  try{
@@ -46,9 +46,8 @@ export default function PhoneMemberAdd({group,allowed,language,onClose,onChanged
   if(!data||typeof data!=="object"||Array.isArray(data)){setStage("error");return;}
   const row=data as Record<string,unknown>;
   if(row.status==="found"&&validId(row.confirmation)&&typeof row.name==="string"&&row.name.trim()&&typeof row.verified==="boolean"){
-   setFound({confirmation:row.confirmation,name:row.name,avatar:safeAvatar(row.avatar),verified:row.verified});setStage("found");return;
+   setFound({confirmation:row.confirmation,name:row.name,avatar:safeAvatar(row.avatar)});setStage("found");return;
   }
-  if(row.status==="added"){setFound(null);setInput("");setStage("added");onChanged();return;}
   setFound(null);
   if(row.status==="invited"){setInput("");setStage("invited");return;}
   if(row.status==="already_member"){setStage("already");return;}
@@ -65,6 +64,7 @@ export default function PhoneMemberAdd({group,allowed,language,onClose,onChanged
    const reply=await (confirm
     ? db.rpc("community_member_phone_confirm",{p_group:group,p_confirmation:found!.confirmation})
     : db.rpc("community_member_phone_lookup",{p_group:group,p_phone:phone}));
+   if(isMissingMembershipRpc(reply.error)){setStage("not-configured");setFound(null);return;}
    if(reply.error)throw Error("not available");
    resolveReply(reply.data);
   }catch{setStage("error");setFound(null);}
@@ -84,8 +84,8 @@ export default function PhoneMemberAdd({group,allowed,language,onClose,onChanged
  };
  const message=stage==="already"?L("Already a member.","Ya pertenece al grupo.","Já faz parte do grupo."):
   stage==="limited"?L("Too many lookups. Try again later.","Demasiadas búsquedas. Inténtalo más tarde.","Muitas buscas. Tente mais tarde."):
-  stage==="added"?L("Member added.","Miembro agregado.","Participante adicionado."):
   stage==="invited"?L("Invitation sent in Prayer & Fire.","Invitación enviada dentro de Prayer & Fire.","Convite enviado pelo Prayer & Fire."):
+  stage==="not-configured"?L("Adding members by phone is not available right now.","La incorporación por teléfono no está disponible en este momento.","A inclusão por telefone não está disponível no momento."):
   stage==="error"?L("Couldn’t complete this request. Check the phone number and try again.","No se pudo completar. Verifica el número e inténtalo de nuevo.","Não foi possível concluir. Confira o número e tente de novo."):"";
  return <div className="fixed inset-0 z-[120] flex flex-col bg-background text-foreground" style={{paddingTop:"env(safe-area-inset-top)"}}>
   <header className="flex h-14 shrink-0 items-center gap-3 border-b border-border px-3">
@@ -108,7 +108,7 @@ export default function PhoneMemberAdd({group,allowed,language,onClose,onChanged
     <span className="grid size-11 shrink-0 place-items-center overflow-hidden rounded-full bg-secondary text-[var(--pf-gold)]">
     {found.avatar?<img src={found.avatar} alt="" className="size-full object-cover"/>:<User size={20}/>}</span>
     <div className="min-w-0"><b className="block truncate">{found.name}</b>
-    {!found.verified&&<p className="text-sm text-muted-foreground">{L("They’ll need to accept in the app.","La persona debe aceptar en la app.","A pessoa precisa aceitar pelo app.")}</p>}</div>
+    <p className="text-sm text-muted-foreground">{L("They’ll need to accept in the app.","La persona debe aceptar en la app.","A pessoa precisa aceitar pelo app.")}</p></div>
    </div>}
    {stage==="unavailable"&&<section className="mt-4 space-y-2 rounded-2xl border border-border bg-card p-3">
     <p>{L("No account is available for this number.","No hay una cuenta disponible para este número.","Nenhuma conta está disponível para este número.")}</p>
@@ -117,12 +117,12 @@ export default function PhoneMemberAdd({group,allowed,language,onClose,onChanged
      <Share2 size={17}/>{L("Share signup link","Compartir enlace de registro","Compartilhar link de cadastro")}</button>
     {copied&&<p role="status">{L("Link copied.","Enlace copiado.","Link copiado.")}</p>}
    </section>}
-   {message&&<p role={stage==="error"?"alert":"status"} className="mt-3 text-sm">{message}</p>}
-   {stage!=="unavailable"&&stage!=="added"&&stage!=="invited"&&stage!=="already"&&
+   {message&&<p role={stage==="error"||stage==="not-configured"?"alert":"status"} className="mt-3 text-sm">{message}</p>}
+   {stage!=="unavailable"&&stage!=="invited"&&stage!=="already"&&
     <button type="submit" disabled={stage==="busy"||!input.trim()}
      className="mt-4 flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-[var(--pf-burgundy)] px-3 font-semibold text-[var(--pf-gold)] disabled:opacity-50">
      <Phone size={17}/>{stage==="busy"?L("Checking…","Verificando…","Verificando…"):stage==="found"
-      ?(found?.verified?L("Confirm and add","Confirmar y agregar","Confirmar e adicionar"):L("Send invitation","Enviar invitación","Enviar convite")):L("Find by phone","Buscar por teléfono","Buscar por telefone")}</button>}
+      ?L("Send invitation","Enviar invitación","Enviar convite"):L("Find by phone","Buscar por teléfono","Buscar por telefone")}</button>}
    <PrivateGroupInviteAdmin key={group} group={group} language={language} onChanged={onChanged}/>
   </form>}
  </div>;

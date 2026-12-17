@@ -1,9 +1,10 @@
 import { normalizeCommunitySearch } from "./communitySearch";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowLeft, Ban, Crown, Flag, Search, ShieldCheck, Trash2, User, X } from "lucide-react";
+import { ArrowLeft, Ban, Flag, Search, Trash2, X } from "lucide-react";
 import PhoneMemberAdd from "./PhoneMemberAdd";
 import { supabase } from "@/integrations/supabase/client";
 import type { Words } from "./i18n";
+import { CommunityMemberIdentity, COMMUNITY_MEMBER_FIELDS, COMMUNITY_PROFILE_FIELDS } from "./CommunityMemberProfile";
 
 const db: any = supabase;
 
@@ -16,7 +17,8 @@ export default function MembersModal(props: Props) {
     ? <PhoneMemberAdd key={groupId} group={groupId} allowed={canManage} language={language} onClose={onClose} onChanged={onChanged}/>
     : <Roster {...props} mode={mode}/>;
 }
-function Roster({t,groupId,mode,canManage,onClose,onChanged}:Omit<Props,"mode">&{mode:"admins"|"members"}) {
+function Roster({t,language,groupId,mode,canManage,onClose,onChanged}:Omit<Props,"mode">&{mode:"admins"|"members"}) {
+  const actionFailed = language === "es" ? "No se pudo completar la acción." : language === "pt" ? "Não foi possível concluir a ação." : "Could not complete the action.";
   const [list, setList] = useState<P[]>([]);
   const [loading, setLoading] = useState(true);
   const [q, setQ] = useState("");
@@ -34,15 +36,15 @@ function Roster({t,groupId,mode,canManage,onClose,onChanged}:Omit<Props,"mode">&
 
   const load = useCallback(async () => {
     setLoading(true);
-    const { data: mems } = await db.from("community_group_members").select("user_id,role").eq("group_id", groupId);
+    const { data: mems } = await db.from("community_group_members").select(COMMUNITY_MEMBER_FIELDS).eq("group_id", groupId);
     const memberIds = (mems || []).map((m: any) => m.user_id);
 
-      const { data: profs } = memberIds.length ? await db.from("profiles").select("id,username,avatar_url").in("id", memberIds) : { data: [] };
+      const { data: profs } = memberIds.length ? await db.from("profiles").select(COMMUNITY_PROFILE_FIELDS).in("id", memberIds) : { data: [] };
       const pm = new Map((profs || []).map((p: any) => [p.id, p]));
       setList(
         (mems || []).map((m: any) => {
           const p: any = pm.get(m.user_id) || {};
-          return { id: m.user_id, name: p.username || "Member", avatar: p.avatar_url, role: m.role };
+          return { id: m.user_id, name: p.username || "", avatar: p.avatar_url, role: m.role };
         })
       );
       setLoading(false);
@@ -53,21 +55,21 @@ function Roster({t,groupId,mode,canManage,onClose,onChanged}:Omit<Props,"mode">&
   const filtered = useMemo(() => {
     const s = normalizeCommunitySearch(q);
     if (!s) return list;
-    return list.filter((p) => normalizeCommunitySearch(p.name).includes(s));
-  }, [list, q]);
+    return list.filter((p) => normalizeCommunitySearch(p.name || t.member).includes(s));
+  }, [list, q, t.member]);
 
   const blockUser = async (p: P) => {
     setConfirmBlock(null);
     if (!meId) return;
     const { error } = await db.from("community_blocks").insert({ blocker_id: meId, blocked_id: p.id });
-    if (error) { setMsg({ kind: "err", text: error.message }); return; }
+    if (error) { setMsg({ kind: "err", text: error.code === "42501" ? t.noPermission : actionFailed }); return; }
     setMsg({ kind: "ok", text: t.blockedDone });
   };
 
   const reportUser = async (p: P) => {
     if (!meId) return;
     const { error } = await db.from("community_reports").insert({ reporter_id: meId, reported_user_id: p.id, group_id: groupId, reason: "member_report", status: "pending" });
-    if (error) { setMsg({ kind: "err", text: error.message }); return; }
+    if (error) { setMsg({ kind: "err", text: error.code === "42501" ? t.noPermission : actionFailed }); return; }
     setMsg({ kind: "ok", text: t.reportSent });
   };
 
@@ -105,8 +107,7 @@ function Roster({t,groupId,mode,canManage,onClose,onChanged}:Omit<Props,"mode">&
         {!loading && !filtered.length && <div className="py-8 text-center text-muted-foreground text-sm">{t.noResults}</div>}
         {filtered.map((p) => {
           return <div key={p.id} className="flex items-center gap-3 py-2.5 border-b border-white/5">
-            <div className="w-10 h-10 rounded-full overflow-hidden bg-secondary grid place-items-center text-[#E5BB70] shrink-0">{p.avatar ? <img src={p.avatar} alt="" className="w-full h-full object-cover" /> : p.name ? <span className="font-black text-sm">{p.name[0]?.toUpperCase()}</span> : <User className="w-5 h-5" />}</div>
-            <div className="flex-1 min-w-0"><div className="font-semibold text-sm truncate">{p.name}</div><div className="text-[11px] text-muted-foreground flex items-center gap-1">{p.role === "owner" ? <Crown className="w-3 h-3 text-[#E5BB70]" /> : p.role === "admin" ? <ShieldCheck className="w-3 h-3 text-[#E5BB70]" /> : null}{p.role === "owner" ? t.owner : p.role === "admin" ? t.admin : t.member}</div></div>
+            <CommunityMemberIdentity name={p.name} avatar={p.avatar} role={p.role} t={t}/>
             {mode === "members" ? <div className="flex gap-2 shrink-0">{canManage && p.role !== "owner" && p.id !== meId && <button onClick={() => setRole(p.id, p.role === "admin" ? "member" : "admin")} className="px-3 h-9 rounded-full bg-[#5C061F]/40 text-[#E5BB70] text-xs font-bold border border-[#E5BB70]/30">{p.role === "admin" ? t.removeAdmin : t.makeAdmin}</button>}{canManage && p.role !== "owner" && p.id !== meId && <button onClick={() => setConfirmRemove(p)} aria-label={t.delete} className="w-9 h-9 rounded-full bg-secondary text-red-400 grid place-items-center"><Trash2 className="w-4 h-4" /></button>}{p.id !== meId && <button onClick={() => reportUser(p)} aria-label={t.report} className="w-9 h-9 rounded-full bg-secondary text-[#E5BB70] grid place-items-center"><Flag className="w-4 h-4" /></button>}{p.id !== meId && <button onClick={() => setConfirmBlock(p)} aria-label={t.block} className="w-9 h-9 rounded-full bg-secondary text-red-400 grid place-items-center"><Ban className="w-4 h-4" /></button>}</div> : mode === "admins" && canManage && p.role !== "owner" && <div className="flex gap-2 shrink-0"><button onClick={() => setRole(p.id, p.role === "admin" ? "member" : "admin")} className="px-3 h-9 rounded-full bg-[#5C061F]/40 text-[#E5BB70] text-xs font-bold border border-[#E5BB70]/30">{p.role === "admin" ? t.removeAdmin : t.makeAdmin}</button><button onClick={() => setConfirmRemove(p)} aria-label={t.delete} className="w-9 h-9 rounded-full bg-secondary text-red-400 grid place-items-center"><Trash2 className="w-4 h-4" /></button></div>}
           </div>;
         })}

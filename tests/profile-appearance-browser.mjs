@@ -30,7 +30,8 @@ test("Profile controls keep contrast in the institutional theme; only Bible can 
       const key = url.pathname.split("/").pop();
       const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "GET,HEAD,POST,OPTIONS" };
       if (["OPTIONS","HEAD"].includes(route.request().method())) return route.fulfill({ status: 204, headers });
-      let json = key === "user" ? user : key === "profiles" ? [{ id: uid, username: "Reading fixture", avatar_url: null }] : [];
+      if (key === "profiles") assert.doesNotMatch(url.searchParams.get("select") ?? "", /email|\*/);
+      let json = key === "user" ? user : key === "profiles" ? [{ id: uid, username: "Reading fixture", avatar_url: null, email:"third-party-probe@example.invalid" }] : [];
       if (Array.isArray(json) && route.request().headers().accept?.includes("vnd.pgrst.object")) json = json[0] ?? null;
       return route.fulfill({ status: 200, headers, json });
     });
@@ -44,6 +45,8 @@ test("Profile controls keep contrast in the institutional theme; only Bible can 
     const appearance = page.getByRole("switch", { name: "Dark mode", exact: true });
     assert.equal(await appearance.count(),0);
     await shown(page.getByRole("button",{name:/^Language EN$/i}));
+    await shown(page.getByText(user.email));
+    assert.doesNotMatch(await page.locator("body").innerText(), /third-party-probe/);
     await page.getByRole("button", { name: /^Phone & privacy/ }).click({ timeout: 7000 });
     const colorContrast = async locator => locator.evaluate(element => {
       function rgb(color) { return color.match(/[0-9.]+/g)?.slice(0, 3).map(Number); }
