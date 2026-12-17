@@ -5,7 +5,7 @@ import test from "node:test";
 const src = await readFile(new URL("../src/components/community/VoiceRoom.tsx", import.meta.url), "utf8");
 const body = src.split("const refreshModeration = useCallback")[1]
   .split("=> {\n")[1].split("    if (import.meta.env")[0];
-const run = new Function("generation","voiceRevision","supabase","groupId","stopCapture","reconnectOnOnline","closeRoomRef","sessionId",
+const run = new Function("generation","voiceRevision","supabase","groupId","stopCapture","reconnect","closeRoomRef","sessionId",
   `return async (cancelled = () => false) => { ${body} };`);
 async function simulate(code, stale) {
   const generation = {current: 9}, voiceRevision = {current: 0}, reconnect = {current: true};
@@ -16,7 +16,7 @@ async function simulate(code, stale) {
     pending.abortSignal = () => pending;
     return pending;
   };
-  const result = run(generation, voiceRevision, {rpc}, "fixture", () => stopped++, reconnect, {current: () => closed++},undefined)();
+  const result = run(generation, voiceRevision, {rpc}, "fixture", () => stopped++, {current:{fail(retry){reconnect.current=retry}}}, {current: () => closed++},undefined)();
   if (stale) generation.current++;
   resolve({data: null, error: {code}});
   assert.equal(await result, false);

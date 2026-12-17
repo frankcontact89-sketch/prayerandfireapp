@@ -91,7 +91,7 @@ export function ChristianLibraryScreen({ onBack, language, onOpenArticle, onNavi
   }
 
   return (
-    <SimpleScreen adaptive title={title} icon={<LibraryIcon className="w-6 h-6" />} onBack={onBack}>
+    <SimpleScreen adaptive inheritBackground title={title} icon={<LibraryIcon className="w-6 h-6" />} onBack={onBack}>
       <div {...libraryPull.bind} className="relative">
         <PullRefreshIndicator refreshing={libraryPull.refreshing} pull={libraryPull.pull} />
         <div className="space-y-6">

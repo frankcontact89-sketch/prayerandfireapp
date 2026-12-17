@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { PinAttempt, PinPurpose } from "@/lib/admin-pin-isolated";
@@ -10,16 +10,19 @@ const words = {
   pt: ["PIN de administração", "Desbloquear", "Configurar PIN", "Alterar PIN", "Recuperar acesso", "PIN de seis dígitos", "Código do autenticador", "Continuar", "Voltar", "A verificação do PIN não está disponível.", "Não foi possível verificar. Confira os dados e tente novamente.", "PIN salvo. Desbloqueie para continuar."],
 };
 
-export function AdminPinBoundary({language, activeAdmin, verify, verifiedFactor, onSessionChange, onRemoteLock, renderAuthenticator, renderPanel, onBack}: {
+export function AdminPinBoundary({language, activeAdmin, verify, verifiedFactor, onSessionChange, onRemoteLock, renderAuthenticator, authenticatorReady = true, renderPanel, onBack}: {
   language:string; activeAdmin:boolean;
   verify:((attempt:PinAttempt)=>Promise<boolean>)|null;
   verifiedFactor:()=>Promise<string|undefined>;
-  onSessionChange:(listener:()=>void)=>()=>void;
+  onSessionChange:(listener:(keepEnrollmentStep?:boolean)=>void)=>()=>void;
   onRemoteLock?:()=>void;
   renderAuthenticator?: ReactNode;
+  authenticatorReady?: boolean;
   renderPanel:(onBack:()=>void)=>ReactNode;
   onBack:()=>void;
 }) {
+  const fieldId = useId();
+  const copy = (en: string, es: string, pt: string) => language === "es" ? es : language === "pt" ? pt : en;
   const t=words[language==="es"||language==="pt"?language:"en"];
   const [purpose,setPurpose]=useState<PinPurpose>("unlock");
   const [pin,setPin]=useState("");
@@ -31,20 +34,22 @@ export function AdminPinBoundary({language, activeAdmin, verify, verifiedFactor,
   const pending=useRef(false);
   const until=useRef(0);
   const timeout=useRef<number>();
-  const lock=useCallback(()=>{
+  const lock=useCallback((keepEnrollmentStep=false)=>{
     if (until.current || pending.current) onRemoteLock?.();
     version.current++; until.current=0; window.clearTimeout(timeout.current);
-    setUnlocked(false); setPin(""); setOtp(""); setStatus(undefined); setPurpose("unlock");
+    setUnlocked(false); setPin(""); setOtp(""); setStatus(undefined);
+    setPurpose(previous => keepEnrollmentStep && (previous === "setup" || previous === "recover") ? previous : "unlock");
   },[onRemoteLock]);
   useEffect(()=>{
-    const hidden=()=>{if(document.hidden || until.current && Date.now()>=until.current)lock();};
+    const hidden=()=>{if(document.hidden || until.current && Date.now()>=until.current)lock(document.hidden);};
+    const pageHide=()=>lock();
     document.addEventListener("visibilitychange",hidden);
-    window.addEventListener("pagehide",lock);
+    window.addEventListener("pagehide",pageHide);
     const unsubscribe=onSessionChange(lock);
     return ()=>{
       version.current++; window.clearTimeout(timeout.current);
       document.removeEventListener("visibilitychange",hidden);
-      window.removeEventListener("pagehide",lock);
+      window.removeEventListener("pagehide",pageHide);
       unsubscribe();
     };
   },[lock,onSessionChange]);
@@ -54,7 +59,7 @@ export function AdminPinBoundary({language, activeAdmin, verify, verifiedFactor,
     event.preventDefault();
     if (!verify || !activeAdmin || document.hidden || pending.current || !digits(pin) ||
       (purpose==="change" && Date.now()>=until.current) ||
-      (purpose!=="unlock" && !digits(otp))) return;
+      (purpose!=="unlock" && (!authenticatorReady || !digits(otp)))) return;
     const turn=version.current;
     pending.current=true;setBusy(true);setStatus(undefined);
     try {
@@ -84,21 +89,37 @@ export function AdminPinBoundary({language, activeAdmin, verify, verifiedFactor,
   return <section className="mx-auto max-w-sm space-y-3 rounded-xl border bg-card p-4 text-card-foreground">
     <Button type="button" variant="ghost" onClick={back}>{t[8]}</Button>
     <h2 className="text-xl font-semibold">{t[0]}</h2>
-    {!allowed ? <p role="status">{t[9]}</p> : <form onSubmit={submit} className="space-y-3">
-      <select aria-label={t[0]} className="w-full rounded-lg border bg-background p-2 text-foreground"
+    {!allowed ? <p role="status">{t[9]}</p> : <>
+      <label className="block text-sm" htmlFor={`${fieldId}-purpose`}>{copy("What would you like to do?", "¿Qué quieres hacer?", "O que deseja fazer?")}</label>
+      <select id={`${fieldId}-purpose`} aria-label={t[0]} className="w-full rounded-lg border bg-background p-2 text-foreground"
         value={purpose} disabled={busy} onChange={e=>{
           setPurpose(e.target.value as PinPurpose);setPin("");setOtp("");setStatus(undefined);
         }}>
         {(["unlock","setup","change","recover"] as const).map((key,i)=>
           key==="change" && Date.now()>=until.current ? null : <option key={key} value={key}>{t[i+1]}</option>)}
       </select>
-      <Input type="password" inputMode="numeric" autoComplete="off" maxLength={6} required disabled={busy}
-        aria-label={t[5]} value={pin} onChange={e=>setPin(e.target.value.replace(/[^0-9]/g,"").slice(0,6))}/>
-      {purpose!=="unlock" && <Input type="password" inputMode="numeric" autoComplete="off" maxLength={6}
-        required disabled={busy} aria-label={t[6]} value={otp} onChange={e=>setOtp(e.target.value.replace(/[^0-9]/g,"").slice(0,6))}/>}
-      <Button type="submit" disabled={busy || !digits(pin) || purpose!=="unlock" && !digits(otp)}>{t[7]}</Button>
-      {status && <p role={status==="error"?"alert":"status"}>{t[status==="error"?10:11]}</p>}
-    </form>}
-    {allowed && renderAuthenticator}
+      {renderAuthenticator && purpose==="unlock" && <p className="text-sm text-muted-foreground">
+        {copy("First time here? Select Set up PIN to get started.", "¿Es tu primera vez? Elige Configurar PIN para empezar.", "É a primeira vez? Escolha Configurar PIN para começar.")}
+      </p>}
+      {renderAuthenticator && <div hidden={purpose==="unlock"} className="space-y-2 rounded-lg border border-border p-3">
+        <h3 className="text-sm font-semibold">{copy("1. Verify your authenticator", "1. Verifica tu autenticador", "1. Verifique seu autenticador")}</h3>
+        {renderAuthenticator}
+      </div>}
+      {(purpose==="unlock" || authenticatorReady) && <form onSubmit={submit} className="space-y-3">
+        {purpose!=="unlock" && renderAuthenticator && <h3 className="text-sm font-semibold">{copy("2. Enter your PIN and a fresh code", "2. Escribe tu PIN y un código nuevo", "2. Digite seu PIN e um novo código")}</h3>}
+        <label className="block text-sm" htmlFor={`${fieldId}-pin`}>{t[5]}</label>
+        <Input id={`${fieldId}-pin`} type="password" inputMode="numeric" autoComplete="off" maxLength={6} required disabled={busy}
+          value={pin} onChange={e=>setPin(e.target.value.replace(/[^0-9]/g,"").slice(0,6))}/>
+        {purpose!=="unlock" && <>
+          <p className="text-xs text-muted-foreground">{copy("Choose six digits for Prayer & Fire. This is not your iPhone passcode.", "Elige seis dígitos para Prayer & Fire. No uses el código de desbloqueo de tu iPhone.", "Escolha seis dígitos para o Prayer & Fire. Não use o código de desbloqueio do iPhone.")}</p>
+          <label className="block text-sm" htmlFor={`${fieldId}-otp`}>{t[6]}</label>
+          <Input id={`${fieldId}-otp`} type="password" inputMode="numeric" autoComplete="off" maxLength={6}
+            required disabled={busy} value={otp} onChange={e=>setOtp(e.target.value.replace(/[^0-9]/g,"").slice(0,6))}/>
+          {purpose==="setup" && <p className="text-xs text-muted-foreground">{copy("Saving registers this iPhone. Then select Unlock to check access.", "Al guardar se registra este iPhone. Luego elige Desbloquear para comprobar el acceso.", "Ao salvar, este iPhone será registrado. Depois, selecione Desbloquear para conferir o acesso.")}</p>}
+        </>}
+        <Button type="submit" disabled={busy || !digits(pin) || purpose!=="unlock" && !digits(otp)}>{t[7]}</Button>
+        {status && <p role={status==="error"?"alert":"status"}>{t[status==="error"?10:11]}</p>}
+      </form>}
+    </>}
   </section>;
 }

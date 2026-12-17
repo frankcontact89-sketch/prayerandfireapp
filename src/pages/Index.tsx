@@ -1,8 +1,10 @@
 import { IsolatedAdminPinPanel } from "@/components/admin/IsolatedAdminPinPanel";
 import { useIsolatedAdminPinPanel } from "@/lib/admin-pin-isolated";
 import { usePrayerCall } from "@/components/community/usePrayerCall";
-import React, { useState, useEffect, useCallback, useRef } from "react";
-import { useNavigate } from "react-router-dom";
+import React, { useState, useEffect, useLayoutEffect, useCallback, useRef } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
+import Community from "./CommunityV2";
+import { MAIN_TABS, useMainTabSwipe, type MainTab } from "@/hooks/useMainTabSwipe";
 import { useBrandLogo } from "@/hooks/useBrandLogo";
 import { usePullToRefresh } from "@/hooks/usePullToRefresh";
 import { PullRefreshIndicator } from "@/components/PullRefreshIndicator";
@@ -37,7 +39,6 @@ import { BibleRefProvider, type ParsedRef } from "@/lib/bible-refs";
 import { translations } from "@/config/translations";
 import { getLastReadAtMs, setLastReadAtNow } from "@/lib/notifications-last-seen";
 
-import realisticFlame from "@/assets/realistic-flame.png";
 
 import { useAppLanguage } from "@/lib/app-language";
 import { calendarDayNumber, localCalendarDay } from "@/lib/calendar-day";
@@ -297,12 +298,8 @@ function HomeScreen({ t, language, onOpenPrayerRoom }: { t: (k: any) => string; 
   const L = labels[safeLang] || labels.en;
 
   return (
-    <div {...homePull.bind} className="relative min-h-full overflow-hidden bg-background text-foreground">
+    <div {...homePull.bind} className="relative min-h-full overflow-hidden text-foreground">
       <PullRefreshIndicator refreshing={homePull.refreshing} pull={homePull.pull} />
-      <div
-        className="absolute inset-0 opacity-[0.035] dark:opacity-[0.09] pointer-events-none"
-        style={{ backgroundImage: `url(${realisticFlame})`, backgroundSize: "cover", backgroundPosition: "center" }}
-      />
 
       <div className="absolute top-[-120px] left-1/2 -translate-x-1/2 w-[500px] h-[300px] bg-[#641431]/20 blur-[140px] pointer-events-none" />
 
@@ -355,6 +352,8 @@ function HomeScreen({ t, language, onOpenPrayerRoom }: { t: (k: any) => string; 
 export default function Index() {
   const {setMinimizedCallHost}=usePrayerCall();
   const navigate = useNavigate();
+  const location = useLocation();
+  const inCommunity = /^\/community\/?$/.test(location.pathname);
   const [user, setUser] = useState<any>(null);
   const [page, setPageState] = useState<string>(() => {
     try {
@@ -374,7 +373,7 @@ export default function Index() {
     const currentPage = pageRef.current;
     if (currentPage !== p) {
       const scrollContainer = contentScrollRef.current;
-      if (scrollContainer) {
+      if (scrollContainer && !scrollContainer.hidden) {
         pageScrollPositionsRef.current[currentPage] = scrollContainer.scrollTop;
       }
       pendingScrollRestoreRef.current = p;
@@ -415,6 +414,15 @@ export default function Index() {
       window.cancelAnimationFrame(frameId);
     };
   }, [page]);
+  const shellRef = useRef<HTMLDivElement>(null);
+  const [communityHeader, setCommunityHeader] = useState<HTMLDivElement | null>(null);
+  const [inlineCallHost, setInlineCallHost] = useState<HTMLDivElement | null>(null);
+  const [conversationCallHost, setConversationCallHost] = useState<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    setMinimizedCallHost((inCommunity && conversationCallHost) || inlineCallHost);
+  }, [setMinimizedCallHost, inCommunity, conversationCallHost, inlineCallHost]);
+  useEffect(() => () => setMinimizedCallHost(null), [setMinimizedCallHost]);
+
   const [showLanguages, setShowLanguages] = useState(false);
 
   const { language, setLanguage } = useAppLanguage();
@@ -441,6 +449,19 @@ export default function Index() {
     },
     [setPage],
   );
+
+  const selectedTab = inCommunity ? "community" : page;
+  const mainTab = MAIN_TABS.find(tab => tab === selectedTab) ?? null;
+  const openMainTab = useCallback((tab: MainTab) => {
+    if (tab === "community") {
+      if (!inCommunity) navigate("/community");
+      return;
+    }
+    if (tab === "bible") setBibleReturnTo(null);
+    setPage(tab);
+    if (inCommunity) navigate("/");
+  }, [inCommunity, navigate, setPage]);
+  useMainTabSwipe(shellRef, user && !loading && !drawerOpen && !showLanguages ? mainTab : null, openMainTab, user?.id);
 
   const updateHeaderAvatar = useCallback((nextAvatar: string | null) => {
     setAvatarUrl(nextAvatar);
@@ -568,7 +589,7 @@ export default function Index() {
   };
 
   const languagePicker = showLanguages && (
-    <div className="fixed inset-0 z-[180] overflow-auto bg-black" role="dialog" aria-modal="true" aria-label={t("select_language")}>
+    <div className="fixed inset-0 z-[180] overflow-auto pf-flame-surface bg-black" role="dialog" aria-modal="true" aria-label={t("select_language")}>
       <LanguagesScreen
         t={t}
         currentLanguage={language}
@@ -612,14 +633,15 @@ export default function Index() {
   return (
     <BibleRefProvider openRef={openBibleRef}>
     <div
+      ref={shellRef}
       style={showLanguages ? { display: "none" } : undefined}
-      className="fixed inset-0 flex flex-col overflow-hidden bg-background font-sans pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"
+      className={`fixed inset-0 flex flex-col overflow-hidden bg-background font-sans pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] ${!inCommunity && (page === "bible" || page === "abba-academy") ? "" : "pf-flame-surface"}`}
     >
       <div
         className="relative z-30 shrink-0 bg-background border-b border-border"
         style={{ paddingTop: "env(safe-area-inset-top)" }}
       >
-        <div className="flex justify-between items-center px-4 h-11">
+        {inCommunity ? <div ref={setCommunityHeader} className="min-h-11" /> : <div className="flex justify-between items-center px-4 h-11">
           <div className="flex items-center gap-1">
             <button
               onClick={() => setPage("settings")}
@@ -648,7 +670,7 @@ export default function Index() {
             )}
           </div>
 
-          {!bibleReading && (
+          {!(page === "bible" && bibleReading) && (
             <button
               onClick={() => setDrawerOpen(true)}
               aria-label="Menu"
@@ -657,7 +679,7 @@ export default function Index() {
               <Menu className="w-6 h-6" />
             </button>
           )}
-        </div>
+        </div>}
       </div>
 
       <AppDrawer
@@ -668,15 +690,19 @@ export default function Index() {
         onNavigate={(p) => { if (p === "community") navigate("/community"); else setPage(p); }}
       />
 
-      <div
-        ref={contentScrollRef}
-        className={`flex-1 min-h-0 overflow-y-auto bg-background ${page === "bible" || page === "abba-academy" ? "pt-0" : "pt-3"}`}
-        style={{ WebkitOverflowScrolling: "touch", overscrollBehavior: "contain" }}
-      >
-        {page === "home" && <HomeScreen t={t} language={language} onOpenPrayerRoom={() => navigate("/community", { state: { openGeneralPrayerPrompt: true } })} />}
-        {page === "bible" && (
+      <div className="relative flex-1 min-h-0" hidden={!mainTab} key={user.id}>
+        <div className="pf-main-tab pf-flame-surface overflow-y-auto pt-3" data-main-tab="home"
+          data-active={mainTab === "home"} aria-hidden={mainTab !== "home" || undefined} {...(mainTab !== "home" ? { inert: "" } : {})}>
+          <HomeScreen t={t} language={language} onOpenPrayerRoom={() => navigate("/community", { state: { openGeneralPrayerPrompt: true } })} />
+        </div>
+        <div className="pf-main-tab pf-flame-surface" data-main-tab="community"
+          data-active={inCommunity} aria-hidden={!inCommunity || undefined} {...(!inCommunity ? { inert: "" } : {})}>
+          <Community active={inCommunity} headerHost={inCommunity ? communityHeader : null} onConversationCallHost={setConversationCallHost} />
+        </div>
+        <div className="pf-main-tab bg-background overflow-y-auto" data-main-tab="bible"
+          data-active={mainTab === "bible"} aria-hidden={mainTab !== "bible" || undefined} {...(mainTab !== "bible" ? { inert: "" } : {})}>
           <BibleScreen
-            key={user.id}
+            active={mainTab === "bible"}
             favoritesAccountId={user.id}
             t={t}
             language={language}
@@ -693,8 +719,25 @@ export default function Index() {
                 : undefined
             }
           />
-        )}
+        </div>
+        <div className="pf-main-tab pf-flame-surface overflow-y-auto pt-3" data-main-tab="library"
+          data-active={mainTab === "library"} aria-hidden={mainTab !== "library" || undefined} {...(mainTab !== "library" ? { inert: "" } : {})}>
+          <ChristianLibraryScreen
+            onBack={() => setPage("home")}
+            language={language}
+            onOpenArticle={(id) => setPage(`article:${id}`)}
+            onNavigate={(p) => setPage(p)}
+          />
+        </div>
+      </div>
 
+      <div
+        ref={contentScrollRef}
+        hidden={!!mainTab}
+        className={`flex-1 min-h-0 overflow-y-auto ${page === "abba-academy" ? "bg-background pt-0" : "pt-3"}`}
+        style={{ WebkitOverflowScrolling: "touch", overscrollBehavior: "contain" }}
+      >
+        {!inCommunity && !mainTab && <>
         {page === "settings" && (
           <SettingsScreen
             t={t}
@@ -740,14 +783,6 @@ export default function Index() {
         {page === "notifications" && <NotificationsScreen t={t} onBack={() => setPage("settings")} />}
         {page === "legal" && <LegalCenter t={t} onBack={() => setPage("settings")} />}
 
-        {page === "library" && (
-          <ChristianLibraryScreen
-            onBack={() => setPage("home")}
-            language={language}
-            onOpenArticle={(id) => setPage(`article:${id}`)}
-            onNavigate={(p) => setPage(p)}
-          />
-        )}
         {page === "abba-academy" && (
           <AbbaAcademyPortalScreen onBack={() => setPage("home")} language={language} />
         )}
@@ -804,20 +839,21 @@ export default function Index() {
             language={language}
           />
         )}
+        </>}
       </div>
 
-      <div ref={setMinimizedCallHost} className="relative z-50 shrink-0 empty:hidden" />
-      {page !== "admin" && (
+      <div ref={setInlineCallHost} className="relative z-50 shrink-0 empty:hidden" />
+      {(inCommunity || page !== "admin") && (
       <div className="relative z-50 shrink-0 bg-background border-t border-border pb-[env(safe-area-inset-bottom)]">
         <nav data-prayer-keep-clear className="mx-auto grid min-h-16 max-w-[430px] grid-cols-4 items-stretch px-2 md:max-w-[680px] lg:max-w-[820px]">
           {[
-            {label:t("home"),name:t("home"),Icon:Flame,active:page==="home",open:()=>setPage("home")},
-            {label:t("nav_community"),name:t("nav_community"),Icon:MessageCircle,active:false,open:()=>navigate("/community")},
-            {label:t("nav_bible"),name:t("holy_bible"),Icon:BookOpen,active:page==="bible",open:()=>{setBibleReturnTo(null);setPage("bible");}},
-            {label:t("nav_library"),name:t("nav_library"),Icon:LibraryIcon,active:page==="library"||page.startsWith("article:")||page==="abba-academy",open:()=>setPage("library")},
+            {label:t("home"),name:t("home"),Icon:Flame,active:mainTab==="home",open:()=>openMainTab("home")},
+            {label:t("nav_community"),name:t("nav_community"),Icon:MessageCircle,active:inCommunity,open:()=>openMainTab("community")},
+            {label:t("nav_bible"),name:t("holy_bible"),Icon:BookOpen,active:mainTab==="bible",open:()=>openMainTab("bible")},
+            {label:t("nav_library"),name:t("nav_library"),Icon:LibraryIcon,active:!inCommunity&&(page==="library"||page.startsWith("article:")||page==="abba-academy"),open:()=>openMainTab("library")},
           ].map(({label,name,Icon,active,open})=>(
             <button key={name} type="button" aria-label={name} aria-current={active?"page":undefined}
-              onClick={open} className={`flex min-h-11 min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-0.5 py-1.5 text-center text-[10px] font-semibold leading-tight focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#681B3D] dark:focus-visible:outline-[#E5BB70] ${active?"text-[#681B3D] dark:text-[#E8BD74]":"text-muted-foreground"}`}>
+              onClick={open} className={`flex min-h-11 min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-0.5 py-1.5 text-center text-[10px] font-semibold leading-tight focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#681B3D] dark:focus-visible:outline-[#E5BB70] ${active?"text-[#805D22] dark:text-[#E8BD74]":"text-muted-foreground"}`}>
               <Icon className="size-5 shrink-0" aria-hidden="true" />
               <span className="max-w-full break-words">{label}</span>
             </button>

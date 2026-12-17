@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Bell, Camera, Scale, LogOut, Languages, Trash2, Upload, User as UserIcon } from "lucide-react";
+import { Bell, Camera, ChevronDown, Scale, LogOut, Languages, Trash2, Upload, User as UserIcon } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
@@ -466,15 +466,18 @@ export function SettingsScreen({
             {phonePanelOpen && (
               <div className="border-t border-border px-4 pb-4 pt-3 space-y-3">
                 <div className="flex gap-2">
+                  <div className="relative shrink-0">
                   <select
                     value={countryCode}
                     onChange={(e) => setCountryCode(e.target.value)}
                     disabled={savingProfile || !profileReady}
                     aria-label={L(language, "Country code", "Código de país", "Código do país")}
-                    className="h-11 rounded-xl border border-border bg-background px-3 text-sm text-foreground"
+                    className="h-11 appearance-none rounded-xl border border-border bg-background pl-3 pr-8 text-sm text-foreground"
                   >
                     {COUNTRY_CODES.map((c) => <option key={c.code} value={c.code}>{c.label}</option>)}
                   </select>
+                  <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-2 top-1/2 size-4 -translate-y-1/2 text-foreground" />
+                  </div>
                   <Input
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}

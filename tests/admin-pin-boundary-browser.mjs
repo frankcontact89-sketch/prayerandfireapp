@@ -49,5 +49,21 @@ test("local PIN boundary fails closed, remains locked after setup and relocks on
   await page.evaluate(()=>window.dispatchEvent(new Event("fixture-session-change")));
   await shown(page.getByLabel("PIN de seis dígitos",{exact:true}));
   assert.equal(await panel.count(),0);
+
+  await open("available=true&enrollment=true");
+  await page.getByRole("combobox",{name:"Administrator PIN"}).selectOption("setup");
+  assert.equal(await page.getByLabel("Six-digit PIN",{exact:true}).count(),0);
+  await page.getByRole("button",{name:"Verify fixture authenticator"}).click();
+  await page.getByLabel("Six-digit PIN",{exact:true}).fill("012345");
+  await page.getByLabel("Authenticator code",{exact:true}).fill("010101");
+  // Switching out to the authenticator keeps the setup step, but clears secrets.
+  await page.evaluate(()=>{
+    Object.defineProperty(document,"hidden",{configurable:true,get:()=>true});
+    document.dispatchEvent(new Event("visibilitychange"));
+    delete document.hidden;
+  });
+  assert.equal(await page.getByRole("combobox",{name:"Administrator PIN"}).inputValue(),"setup");
+  assert.equal(await page.getByLabel("Six-digit PIN",{exact:true}).inputValue(),"");
+  assert.equal(await page.getByLabel("Authenticator code",{exact:true}).inputValue(),"");
  } finally {await browser.close();}
 });

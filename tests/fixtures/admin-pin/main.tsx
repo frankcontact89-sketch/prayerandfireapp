@@ -10,9 +10,13 @@ const onSessionChange=(listener:()=>void)=>{
   window.addEventListener("fixture-session-change",listener);
   return ()=>window.removeEventListener("fixture-session-change",listener);
 };
-createRoot(document.getElementById("root")!).render(
- <AdminPinBoundary language={query.get("language")??"en"} activeAdmin={query.get("role")!=="member"}
+function Fixture() {
+ const [ready,setReady]=React.useState(!query.has("enrollment"));
+ return <AdminPinBoundary language={query.get("language")??"en"} activeAdmin={query.get("role")!=="member"}
    verify={verify} verifiedFactor={async()=> "fixture-totp"}
+   authenticatorReady={ready} renderAuthenticator={query.has("enrollment") ?
+     <button onClick={()=>setReady(true)}>Verify fixture authenticator</button> : undefined}
    onSessionChange={onSessionChange} renderPanel={()=><h3>Fixture primary admin panel</h3>}
-   onBack={()=>{}}/>
-);
+   onBack={()=>{}}/>;
+}
+createRoot(document.getElementById("root")!).render(<Fixture />);

@@ -148,7 +148,7 @@ export function NotificationsScreen({ t, onBack }: NotificationsScreenProps) {
 
   if (selectedNotification) {
     return (
-      <div className="fixed inset-0 bg-background z-50 flex flex-col">
+      <div className="fixed inset-0 pf-flame-surface bg-background z-50 flex flex-col">
         <div className="flex items-center justify-between p-4 border-b">
           <button onClick={() => setSelectedNotification(null)} className="text-primary hover:text-primary/80 transition-colors"><ArrowLeft className="w-6 h-6" /></button>
           <h2 className="text-lg font-semibold text-foreground">{t("notification")}</h2>

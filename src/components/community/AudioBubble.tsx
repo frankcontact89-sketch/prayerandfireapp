@@ -297,8 +297,8 @@ export default function AudioBubble({ url, mine, avatar, name, time, errorLabel,
           <span className="flex shrink-0 items-center gap-0.5 tabular-nums">
             {time}
             {mine && <span role="img" aria-label={statusLabel||"Sent"} title={statusLabel} className="inline-flex items-center">
-              {status==="read"||status==="delivered"?<CheckCheck aria-hidden className={`h-4 w-4 ${status==="read"?"text-[#856022]":"text-slate-500"}`}/>:<Check aria-hidden className={`h-4 w-4 ${status==="read-partial"?"text-[#856022]":"text-slate-500"}`}/>}
-              {status?.endsWith("-partial")&&<span className="size-1 rounded-full bg-current" aria-hidden/>}
+              {status!=="sent"?<CheckCheck aria-hidden className={`h-4 w-4 ${status?.startsWith("read")?"text-[#856022]":"text-slate-500"}`}/>:<Check aria-hidden className="h-4 w-4 text-slate-500"/>}
+              {status?.endsWith("-partial")&&<span className="text-[10px]" aria-hidden>{statusLabel}</span>}
             </span>}
           </span>
         </div>

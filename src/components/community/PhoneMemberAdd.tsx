@@ -72,7 +72,7 @@ export default function PhoneMemberAdd({group,allowed,language,onClose,onChanged
  };
  const share=async()=>{
   const url=import.meta.env.VITE_PF_ISOLATED_STAGE==="1"
-   ? new URL("/",import.meta.env.VITE_SUPABASE_URL).href : "https://prayerandfire.app/";
+   ? new URL("/",import.meta.env.VITE_SUPABASE_URL).href : "https://prayerandfire.org/";
   const text=L("Create your Prayer & Fire account, then let me know so I can add you.",
    "Crea tu cuenta de Prayer & Fire y avísame para agregarte.",
    "Crie sua conta do Prayer & Fire e me avise para adicionar você.");
@@ -87,7 +87,7 @@ export default function PhoneMemberAdd({group,allowed,language,onClose,onChanged
   stage==="invited"?L("Invitation sent in Prayer & Fire.","Invitación enviada dentro de Prayer & Fire.","Convite enviado pelo Prayer & Fire."):
   stage==="not-configured"?L("Adding members by phone is not available right now.","La incorporación por teléfono no está disponible en este momento.","A inclusão por telefone não está disponível no momento."):
   stage==="error"?L("Couldn’t complete this request. Check the phone number and try again.","No se pudo completar. Verifica el número e inténtalo de nuevo.","Não foi possível concluir. Confira o número e tente de novo."):"";
- return <div className="fixed inset-0 z-[120] flex flex-col bg-background text-foreground" style={{paddingTop:"env(safe-area-inset-top)"}}>
+ return <div className="fixed inset-0 z-[120] flex flex-col pf-flame-surface bg-background text-foreground" style={{paddingTop:"env(safe-area-inset-top)"}}>
   <header className="flex h-14 shrink-0 items-center gap-3 border-b border-border px-3">
    <button onClick={onClose} disabled={stage==="busy"} aria-label={L("Back","Atrás","Voltar")} className="grid size-11 place-items-center rounded-full bg-secondary"><ArrowLeft size={18}/></button>
    <h2 className="font-semibold">{L("Add members","Agregar miembros","Adicionar membros")}</h2>
@@ -96,11 +96,14 @@ export default function PhoneMemberAdd({group,allowed,language,onClose,onChanged
   <form className="mx-auto w-full max-w-xl flex-1 overflow-auto px-4 py-4" onSubmit={ev=>{ev.preventDefault();void run(stage==="found");}}>
    <label htmlFor="pf-member-phone" className="block pb-2 text-sm font-semibold">{L("Registered phone number","Número telefónico registrado","Número de telefone cadastrado")}</label>
    <div className="flex gap-2">
-    <select aria-label={L("Country and calling code","País y código telefónico","País e código telefônico")} value={country}
-     disabled={stage==="busy"} onChange={ev=>{setCountry(ev.target.value as CountryCode);reset();}}
-     className="h-11 w-28 shrink-0 rounded-xl border border-border bg-secondary px-1 text-sm">
-     {countries.map(c=><option key={c.iso} value={c.iso}>{flag(c.iso)} {c.name} +{c.code}</option>)}
-    </select>
+    <div className="relative flex h-11 w-24 shrink-0 items-center justify-center rounded-xl border border-border bg-secondary text-sm font-medium">
+     <span aria-hidden="true">{flag(country)} +{getCountryCallingCode(country)}</span>
+     <select aria-label={L("Country and calling code","País y código telefónico","País e código telefônico")} value={country}
+      disabled={stage==="busy"} onChange={ev=>{setCountry(ev.target.value as CountryCode);reset();}}
+      className="absolute inset-0 h-full w-full opacity-0 focus-visible:opacity-100">
+      {countries.map(c=><option key={c.iso} value={c.iso}>{flag(c.iso)} +{c.code} {c.name}</option>)}
+     </select>
+    </div>
     <input id="pf-member-phone" type="tel" inputMode="tel" autoComplete="off" maxLength={35} value={input} disabled={stage==="busy"}
      onChange={ev=>{setInput(ev.target.value);reset();}} className="h-11 min-w-0 flex-1 rounded-xl border border-border bg-secondary px-3" />
    </div>

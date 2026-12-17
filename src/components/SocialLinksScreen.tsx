@@ -52,7 +52,7 @@ export function SocialLinksScreen({ t, onBack, onNavigateToEvents }: SocialLinks
 
   if (loading) {
     return (
-      <div className="bg-black px-5 py-5 space-y-3">
+      <div className="px-5 py-5 space-y-3">
         {[...Array(5)].map((_, index) => (
           <div key={index} className="h-12 rounded-xl bg-zinc-900 animate-pulse" />
         ))}
@@ -61,7 +61,7 @@ export function SocialLinksScreen({ t, onBack, onNavigateToEvents }: SocialLinks
   }
 
   return (
-    <div className="bg-black text-white px-5 pt-2 pb-4 max-w-[430px] md:max-w-[680px] lg:max-w-[820px] mx-auto min-h-full flex flex-col">
+    <div className="text-white px-5 pt-2 pb-4 max-w-[430px] md:max-w-[680px] lg:max-w-[820px] mx-auto min-h-full flex flex-col">
       <header className="mb-3">
         <button onClick={onBack} className="mb-1.5 inline-flex items-center gap-2 text-[#E5BB70] font-semibold text-sm">
           <ArrowLeft className="w-4 h-4" />

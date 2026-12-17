@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { isIsolatedAuth, supabase, usesPrivateAuthNetwork } from "@/integrations/supabase/client";
 import { isAuthConnectionError, withAuthDeadline } from "@/lib/auth-connection";
+import { PASSWORD_RECOVERY_URL } from "@/lib/password-recovery";
 import { useToast } from "@/hooks/use-toast";
 
 interface SignInScreenProps {
@@ -205,10 +206,11 @@ export function SignInScreen({ setUser, t, currentLanguage = "en", authRestoreFa
       setLoading(true);
       try {
         const { error } = await runAuth(supabase.auth.resetPasswordForEmail(normalizedEmail, {
-          redirectTo: `${window.location.origin}/reset-password`,
+          redirectTo: PASSWORD_RECOVERY_URL,
         }));
         if (error) throw error;
-        toast({ title: t("emailSent"), description: t("checkEmailResetPassword") });
+        toast({ title: L("Check your email", "Revisa tu correo", "Confira seu e-mail"),
+          description: L("If an account matches, you’ll receive a password reset link.", "Si hay una cuenta con ese correo, recibirás un enlace para restablecer la contraseña.", "Se houver uma conta com esse e-mail, você receberá um link de recuperação.") });
         setIsForgotPassword(false);
       } catch (error: any) {
         showError(describeError(error));
@@ -224,7 +226,7 @@ export function SignInScreen({ setUser, t, currentLanguage = "en", authRestoreFa
 
   return (
     <div
-      className="flex items-center justify-center min-h-dvh bg-background p-6"
+      className="flex items-center justify-center min-h-dvh pf-flame-surface bg-background p-6"
       style={{
         paddingTop: "max(1.5rem, env(safe-area-inset-top))",
         paddingBottom: "max(1.5rem, env(safe-area-inset-bottom))",

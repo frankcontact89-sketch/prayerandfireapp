@@ -1,4 +1,5 @@
 import React from "react";
+import { createPortal } from "react-dom";
 import { ArrowLeft, Clock, Lock, ShieldX } from "lucide-react";
 import type { Words } from "./i18n";
 
@@ -8,19 +9,17 @@ type Props = {
   busy: boolean;
   onRequest: () => void;
   onBack: () => void;
+  headerHost: HTMLDivElement | null;
 };
 
-export default function AccessGate({ t, status, busy, onRequest, onBack }: Props) {
+export default function AccessGate({ t, status, busy, onRequest, onBack, headerHost }: Props) {
   const Icon = status === "pending" ? Clock : status === "rejected" ? ShieldX : Lock;
   const title = status === "pending" ? t.pendingTitle : status === "rejected" ? t.rejectedTitle : t.privateTitle;
   const body = status === "pending" ? t.pendingBody : status === "rejected" ? t.rejectedBody : t.privateBody;
 
   return (
-    <div
-      className="fixed inset-0 bg-black text-white flex flex-col"
-      style={{ paddingTop: "env(safe-area-inset-top)", paddingBottom: "env(safe-area-inset-bottom)" }}
-    >
-      <header className="shrink-0 h-16 px-4 flex items-center gap-3 border-b border-white/5">
+    <div className="h-full flex flex-col">
+      {headerHost && createPortal(<header className="h-11 px-4 flex items-center gap-3">
         <button onClick={onBack} aria-label={t.back} className="w-10 h-10 rounded-full bg-zinc-900 grid place-items-center">
           <ArrowLeft className="w-5 h-5" />
         </button>
@@ -28,7 +27,7 @@ export default function AccessGate({ t, status, busy, onRequest, onBack }: Props
           <div className="text-[10px] tracking-[.2em] text-[#E5BB70] font-bold">PRAYER &amp; FIRE</div>
           <h1 className="text-xl font-black">{t.title}</h1>
         </div>
-      </header>
+      </header>, headerHost)}
 
       <main className="flex-1 grid place-items-center px-8 text-center">
         <div className="max-w-sm">

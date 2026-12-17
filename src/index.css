@@ -191,3 +191,27 @@ button:not(:disabled):not([aria-disabled="true"]):active {
 @media (prefers-reduced-motion: no-preference) {
   button:not([class*="transition"]) { transition: scale 90ms ease-out; }
 }
+
+/* A single static asset, reused on Prayer & Fire surfaces. No animation or extra layer. */
+.pf-flame-surface {
+  background-color: hsl(var(--background));
+  background-image: linear-gradient(hsl(var(--background) / 0.90), hsl(var(--background) / 0.90)), url("./assets/realistic-flame.png");
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: cover;
+}
+
+/* The tab bodies share a viewport. Only the current body and its drag neighbor
+   are painted; keeping the DOM mounted preserves each tab's own scroll state. */
+.pf-main-tab {
+  position: absolute;
+  inset: 0;
+  min-width: 0;
+  overscroll-behavior: contain;
+  visibility: hidden;
+}
+.pf-main-tab[data-active="true"],
+.pf-main-tab[data-swipe-preview] {
+  visibility: visible;
+}
+.pf-main-tab[data-swipe-preview] { pointer-events: none; }

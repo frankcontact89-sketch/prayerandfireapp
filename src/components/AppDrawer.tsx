@@ -77,7 +77,7 @@ export function AppDrawer({ open, onOpenChange, onNavigate, language }: AppDrawe
     <div className="fixed inset-0 z-[100] bg-black/70 backdrop-blur-sm" onClick={() => onOpenChange(false)}>
       <aside
         onClick={e => e.stopPropagation()}
-        className="h-full w-[86%] max-w-[390px] bg-black border-r border-zinc-800 shadow-2xl flex flex-col"
+        className="h-full w-[86%] max-w-[390px] pf-flame-surface bg-black border-r border-zinc-800 shadow-2xl flex flex-col"
         style={{ paddingTop: "env(safe-area-inset-top)" }}
       >
         <div className="px-6 py-5 flex items-center justify-between border-b border-zinc-800 shrink-0">

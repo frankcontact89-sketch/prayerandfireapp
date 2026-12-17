@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import QRCode from "qrcode";
 import { supabase } from "@/integrations/supabase/client";
+import { PASSWORD_RECOVERY_URL } from "@/lib/password-recovery";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
@@ -10,13 +11,17 @@ const copy = {
   pt: ["Configurar autenticador", "Escaneie o QR no autenticador ou digite a chave de configuração manualmente.", "Mostrar chave de configuração", "Ocultar chave de configuração", "Código do autenticador", "Verificar código", "Autenticador verificado. Use um novo código para configurar ou recuperar o PIN.", "Não foi possível concluir a configuração. Confira o código e tente novamente.", "Já existe um autenticador verificado.", "Entre novamente com sua senha antes de configurar o autenticador.", "A verificação pode encerrar as outras sessões desta conta."],
 };
 
-export function AdminAuthenticatorSetup({ language, owner }: { language: string; owner: string }) {
+export function AdminAuthenticatorSetup({ language, owner, onVerifiedOwner }: {
+  language: string; owner: string; onVerifiedOwner: (owner: string | undefined) => void;
+}) {
+  const codeId = useId();
+  const L = (en: string, es: string, pt: string) => language === "es" ? es : language === "pt" ? pt : en;
   const t = copy[language === "es" || language === "pt" ? language : "en"];
   const [draft, setDraft] = useState<{ id: string; key: string; qr?: string }>();
   const [keyVisible, setKeyVisible] = useState(false);
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState<"verified" | "existing" | "error" | "signIn">();
+  const [status, setStatus] = useState<"verified" | "existing" | "multiple" | "error" | "signIn">();
   const pending = useRef(false);
   const operation = useRef(0);
 
@@ -26,6 +31,7 @@ export function AdminAuthenticatorSetup({ language, owner }: { language: string;
     const { data } = supabase.auth.onAuthStateChange((event, session) => {
       if (event !== "INITIAL_SESSION" && session?.user.id !== owner) {
         operation.current += 1;
+        onVerifiedOwner(undefined);
         setDraft(undefined);
         setCode("");
         setKeyVisible(false);
@@ -36,7 +42,7 @@ export function AdminAuthenticatorSetup({ language, owner }: { language: string;
       document.removeEventListener("visibilitychange", hide);
       data.subscription.unsubscribe();
     };
-  }, [owner]);
+  }, [owner, onVerifiedOwner]);
 
   async function act() {
     if (pending.current || document.hidden || (draft && !/^\d{6}$/.test(code))) return;
@@ -54,13 +60,16 @@ export function AdminAuthenticatorSetup({ language, owner }: { language: string;
         if (error) throw Error();
         setDraft(undefined);
         setKeyVisible(false);
+        onVerifiedOwner(owner);
         setStatus("verified");
       } else {
         const { data: factors, error: factorError } = await supabase.auth.mfa.listFactors();
         if (turn !== operation.current) return;
         if (factorError) throw Error();
-        if (factors.totp.some(factor => factor.status === "verified")) {
-          setStatus("existing");
+        const verified = factors.totp.filter(factor => factor.status === "verified");
+        if (verified.length) {
+          onVerifiedOwner(verified.length === 1 ? owner : undefined);
+          setStatus(verified.length === 1 ? "existing" : "multiple");
           return;
         }
         const { data: assurance, error: assuranceError } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
@@ -89,18 +98,27 @@ export function AdminAuthenticatorSetup({ language, owner }: { language: string;
   }
 
   return <div className="space-y-3">
-    {!draft && status !== "verified" && status !== "existing" &&
+    {!draft && status !== "verified" && status !== "existing" && status !== "multiple" &&
       <Button type="button" variant="outline" disabled={busy} onClick={() => void act()}>{t[0]}</Button>}
     {draft && <form className="space-y-3" onSubmit={event => { event.preventDefault(); void act(); }}>
       <p className="text-sm">{t[1]}</p>
       {draft.qr && <img src={draft.qr} alt="" width={240} height={240} className="max-w-full rounded-md" />}
       <Button type="button" variant="outline" aria-expanded={keyVisible} onClick={() => setKeyVisible(!keyVisible)}>{t[keyVisible ? 3 : 2]}</Button>
       {keyVisible && <p className="select-text break-all font-mono">{draft.key}</p>}
-      <Input aria-label={t[4]} type="password" inputMode="numeric" autoComplete="off" maxLength={6}
+      <label className="block text-sm" htmlFor={codeId}>{t[4]}</label>
+      <Input id={codeId} type="password" inputMode="numeric" autoComplete="off" maxLength={6}
         disabled={busy} value={code} onChange={event => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))} />
       <p className="text-sm text-muted-foreground">{t[10]}</p>
       <Button type="submit" disabled={busy || code.length !== 6}>{t[5]}</Button>
     </form>}
-    {status && <p role={status === "error" ? "alert" : "status"}>{t[status === "error" ? 7 : status === "verified" ? 6 : status === "signIn" ? 9 : 8]}</p>}
+    {status && <p role={status === "error" || status === "multiple" ? "alert" : "status"}>{status === "multiple"
+      ? L("More than one authenticator is verified. Don’t remove any; request support before continuing.", "Hay más de un autenticador verificado. No elimines ninguno; solicita ayuda antes de continuar.", "Há mais de um autenticador verificado. Não remova nenhum; solicite ajuda antes de continuar.")
+      : t[status === "error" ? 7 : status === "verified" ? 6 : status === "signIn" ? 9 : 8]}</p>}
+    {status === "signIn" && <p className="text-sm">
+      {L("Forgot your password? Recover it before signing out. Then sign in and return here within five minutes.", "¿Olvidaste tu contraseña? Recupérala antes de cerrar sesión. Luego vuelve a entrar y regresa aquí en cinco minutos.", "Esqueceu a senha? Recupere-a antes de sair. Depois, entre e volte aqui em até cinco minutos.")}{" "}
+      <a className="font-semibold underline" href={PASSWORD_RECOVERY_URL} target="_blank" rel="noopener noreferrer">
+        {L("Recover password", "Recuperar contraseña", "Recuperar senha")}
+      </a>
+    </p>}
   </div>;
 }

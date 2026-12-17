@@ -42,6 +42,24 @@ export function PrivateGroupInviteAdmin({group,language,onChanged}:{
   if(resp.error||!Array.isArray(resp.data))throw Error("unavailable");
   if(active.current)setRequests(resp.data.map(row).filter(r=>validId(r.id)&&["pending","claimed"].includes(String(r.status))));
  };
+ useEffect(()=>{
+  if(!open)return;
+  let stopped=false, pending=false;
+  const sync=async()=>{
+   if(stopped||pending||working.current||document.visibilityState!=="visible")return;
+   pending=true;
+   try{
+    const resp=await db.rpc("community_private_invite_inbox",{p_group:group});
+    if(!stopped&&!working.current&&!resp.error&&Array.isArray(resp.data)){
+     setRequests(resp.data.map(row).filter(r=>validId(r.id)&&["pending","claimed"].includes(String(r.status))));
+    }
+   }catch{/* preserve the last confirmed state on an automatic refresh failure */}
+   finally{pending=false;}
+  };
+  const timer=window.setInterval(()=>void sync(),15000);
+  document.addEventListener("visibilitychange",sync);
+  return()=>{stopped=true;window.clearInterval(timer);document.removeEventListener("visibilitychange",sync);};
+ },[open,group]);
  const task=async(fn:()=>Promise<void>)=>{
   if(working.current)return;
   working.current=true;setPreparing(true);setMessage(null);

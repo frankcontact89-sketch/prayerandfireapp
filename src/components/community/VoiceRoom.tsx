@@ -1267,7 +1267,7 @@ export default function VoiceRoom({ groupId, sessionId, name, userId, userName, 
     <div className="fixed inset-0 z-[150] flex items-end justify-center bg-black/35" onClick={event => { if (menu) closeMenu(); if (event.target === event.currentTarget) closeParticipantActions(); }}
       onKeyDown={event => { if (event.key === "Escape" && selectedPerson) { if (profileOpen) closeProfile(); else closeParticipantActions(); } }}>
       <section role="dialog" aria-modal="true" aria-label={labels.title}
-        className="relative flex h-[min(78dvh,720px)] min-h-0 w-full max-w-2xl flex-col rounded-t-[2rem] bg-background px-3 text-foreground shadow-2xl sm:px-5"
+        className="relative flex h-[min(78dvh,720px)] min-h-0 w-full max-w-2xl flex-col rounded-t-[2rem] pf-flame-surface bg-background px-3 text-foreground shadow-2xl sm:px-5"
         style={{ paddingBottom: "max(12px, env(safe-area-inset-bottom))" }}>
         <div aria-hidden="true" className="mx-auto flex h-6 w-16 shrink-0 items-center justify-center">
           <span className="h-1 w-9 rounded-full bg-muted-foreground/40" />

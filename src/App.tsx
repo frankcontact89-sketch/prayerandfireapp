@@ -7,7 +7,6 @@ import { useEffect } from "react";
 import { BrowserRouter, Routes, Route, useNavigate } from "react-router-dom";
 import Index from "./pages/IndexWithCommunity";
 import ResetPassword from "./pages/ResetPassword";
-import Community from "./pages/CommunityV2";
 
 import { AppLanguageProvider } from "@/lib/app-language";
 import PrayerCallProvider from "./components/community/PrayerCallProvider";
@@ -31,8 +30,6 @@ const App = () => (
       <Sonner />
       <BrowserRouter>
         <AppLanguageProvider><PrayerCallProvider><PushTapStartup /><PrivateGroupInviteClaim /><Routes>
-          <Route path="/" element={<Index />} />
-          <Route path="/community" element={<Community />} />
           <Route path="/reset-password" element={<ResetPassword />} />
           <Route path="*" element={<Index />} />
         </Routes></PrayerCallProvider></AppLanguageProvider>

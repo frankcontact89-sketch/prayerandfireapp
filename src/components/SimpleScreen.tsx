@@ -9,12 +9,13 @@ interface SimpleScreenProps {
   icon?: React.ReactNode;
   children?: React.ReactNode;
   adaptive?: boolean;
+  inheritBackground?: boolean;
   theme?: "default" | "prayer-fire";
 }
 
-export function SimpleScreen({ title, subtitle, onBack, icon, children, theme = "default", adaptive = false }: SimpleScreenProps) {
+export function SimpleScreen({ title, subtitle, onBack, icon, children, theme = "default", adaptive = false, inheritBackground = false }: SimpleScreenProps) {
   return (
-    <div className={adaptive ? "bg-background text-foreground" : "bg-black text-white"}>
+    <div className={adaptive ? (inheritBackground ? "text-foreground" : "min-h-full pf-flame-surface text-foreground") : "min-h-full pf-flame-surface text-white"}>
       <div className="max-w-[430px] md:max-w-[680px] lg:max-w-[820px] mx-auto px-5 pt-1 pb-8">
         <div className="flex items-center gap-2 mb-4">
           <Button variant="ghost" size="icon" onClick={onBack} className={theme === "prayer-fire" ? "text-slate-300 hover:bg-slate-800/70 hover:text-white" : "text-[#E5BB70] hover:bg-[#5C061F]/50 hover:text-[#E5BB70]"}>

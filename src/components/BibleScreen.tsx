@@ -176,7 +176,7 @@ interface BibleScreenProps {
   onExitToOrigin?: () => void;
 }
 
-export function BibleScreen({ favoritesAccountId, t, language, initialRef, onInitialRefApplied, onExitToOrigin, onReadingChange }: BibleScreenProps & { onReadingChange?: (reading: boolean) => void } = {}) {
+export function BibleScreen({ favoritesAccountId, t, language, initialRef, onInitialRefApplied, onExitToOrigin, onReadingChange, active = true }: BibleScreenProps & { onReadingChange?: (reading: boolean) => void; active?: boolean } = {}) {
   const [translation, setTranslation] = useState(() => {
     const stored = localStorage.getItem(LANG_KEY);
     const appTranslation = language ? APP_LANG_TO_BIBLE[language] : null;
@@ -683,7 +683,7 @@ export function BibleScreen({ favoritesAccountId, t, language, initialRef, onIni
 
   // Wire up Media Session lock-screen / hardware controls when supported.
   useEffect(() => {
-    if (!("mediaSession" in navigator)) return;
+    if ((!active && !isSpeaking) || !("mediaSession" in navigator)) return;
     try {
       navigator.mediaSession.setActionHandler("play", () => resumeAudio());
       navigator.mediaSession.setActionHandler("pause", () => pauseAudio());
@@ -693,7 +693,7 @@ export function BibleScreen({ favoritesAccountId, t, language, initialRef, onIni
       navigator.mediaSession.setActionHandler("nexttrack", () => skipVerses(1));
     } catch {}
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [books, bookIdx, chapterIdx, verseIdx, isSpeaking, audioRate]);
+  }, [active, books, bookIdx, chapterIdx, verseIdx, isSpeaking, audioRate]);
 
   // Keep verseIdx valid when chapter/book change manually.
   useEffect(() => {
@@ -705,10 +705,10 @@ export function BibleScreen({ favoritesAccountId, t, language, initialRef, onIni
 
   // Auto-scroll active verse into view while audio plays.
   useEffect(() => {
-    if (!isSpeaking || view !== "verses") return;
+    if (!active || !isSpeaking || view !== "verses") return;
     const el = verseRefsRef.current[verseIdx];
     if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
-  }, [verseIdx, isSpeaking, view]);
+  }, [active, verseIdx, isSpeaking, view]);
 
   // Offer "resume from where you left off" when re-entering verses view.
   useEffect(() => {
@@ -832,7 +832,9 @@ export function BibleScreen({ favoritesAccountId, t, language, initialRef, onIni
     } catch {}
   };
 
-  const pageBg = isDay ? "bg-[#f8f5ef] text-zinc-950" : "bg-black text-white";
+  const pageBg = isDay
+    ? "min-h-full bg-[#f8f5ef] text-zinc-950 [--bible-gold:#765619]"
+    : "min-h-full pf-flame-surface bg-black text-white [--bible-gold:#E5BB70]";
   const card = isDay ? "bg-white border-zinc-200 text-zinc-950" : "bg-zinc-950 border-zinc-900 text-white";
 
   const fontClass = fontFamily === "serif" ? "font-serif" : fontFamily === "mono" ? "font-mono" : "font-sans";
@@ -846,7 +848,7 @@ export function BibleScreen({ favoritesAccountId, t, language, initialRef, onIni
       <div className="flex items-center justify-between px-4 py-2 gap-3 min-h-[48px]">
         <div className="flex items-center gap-3 min-w-0">
           {onBack && (
-            <button onClick={onBack} aria-label={tr("back", "Back")} className="text-[#E5BB70] shrink-0 min-w-[44px] min-h-[44px] flex items-center justify-center -ml-2">
+            <button onClick={onBack} aria-label={tr("back", "Back")} className="text-[color:var(--bible-gold)] shrink-0 min-w-[44px] min-h-[44px] flex items-center justify-center -ml-2">
               <ArrowLeft className="w-5 h-5" />
             </button>
           )}
@@ -854,30 +856,31 @@ export function BibleScreen({ favoritesAccountId, t, language, initialRef, onIni
           <h2 className="text-[18px] sm:text-[20px] font-semibold truncate">{title}</h2>
         </div>
 
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex items-center gap-1 shrink-0">
           {view === "verses" && (
             <>
               <button
                 onClick={() => setView("search")}
                 aria-label={tr("bible_search", "Search the Bible")}
-                className="text-[#E5BB70] min-w-[44px] min-h-[44px] flex items-center justify-center -m-2"
+                className="text-[color:var(--bible-gold)] min-w-[44px] min-h-[44px] flex items-center justify-center"
               >
                 <Search className="w-5 h-5" />
               </button>
             </>
           )}
 
-          <button onClick={() => setShowReaderSettings(true)} aria-label={tr("bible_reading_settings", "Reading Settings")} className="text-[#E5BB70]">
+          <button onClick={() => setShowReaderSettings(true)} aria-label={tr("bible_reading_settings", "Reading Settings")} className="text-[color:var(--bible-gold)] min-h-11 min-w-11 grid place-items-center">
             <Type className="w-5 h-5" />
           </button>
 
-          <button onClick={() => setMode(isDay ? "night" : "day")} aria-label={isDay ? tr("dark_mode", "Dark Mode") : tr("light_mode", "Light Mode")} className="text-[#E5BB70]">
+          <button onClick={() => setMode(isDay ? "night" : "day")} aria-label={isDay ? tr("dark_mode", "Dark Mode") : tr("light_mode", "Light Mode")} className="text-[color:var(--bible-gold)] min-h-11 min-w-11 grid place-items-center">
             {isDay ? <Moon className="w-5 h-5" /> : <Sun className="w-5 h-5" />}
           </button>
 
           <button
             onClick={() => setShowLangPicker(true)}
-            className="text-[#E5BB70] shrink-0 flex items-center gap-1.5 text-sm"
+            aria-label={tr("bible_translation", "Bible Translation")}
+            className="text-[color:var(--bible-gold)] shrink-0 min-h-11 flex items-center gap-1.5 text-sm"
           >
             <Globe className="w-4 h-4" />
             <span className="uppercase tracking-wider text-xs font-semibold">{translation}</span>
@@ -887,7 +890,7 @@ export function BibleScreen({ favoritesAccountId, t, language, initialRef, onIni
             <button
               onClick={() => setShowReaderSettings(true)}
               aria-label={tr("bible_audio", "Audio Bible")}
-              className="text-[#E5BB70]"
+              className="text-[color:var(--bible-gold)] min-h-11 min-w-11 grid place-items-center"
             >
               <Headphones className="w-5 h-5" />
             </button>
@@ -900,10 +903,10 @@ export function BibleScreen({ favoritesAccountId, t, language, initialRef, onIni
   if (loadError) {
     return (
       <div className={`${pageBg} min-h-[60vh] flex flex-col items-center justify-center gap-4 px-8 text-center`}>
-        <p className="text-[#E5BB70]">{tr("bible_load_error", "We could not load this Bible translation. Check your connection and try again.")}</p>
+        <p className="text-[color:var(--bible-gold)] min-h-11 min-w-11 grid place-items-center">{tr("bible_load_error", "We could not load this Bible translation. Check your connection and try again.")}</p>
         <button
           onClick={() => { setLoading(true); setReloadKey((k) => k + 1); }}
-          className="h-12 px-6 rounded-2xl bg-[#5C061F] text-black font-bold"
+          className="h-12 px-6 rounded-2xl bg-[#5C061F] text-white font-bold"
         >
           {tr("retry", "Try again")}
         </button>
@@ -914,7 +917,7 @@ export function BibleScreen({ favoritesAccountId, t, language, initialRef, onIni
   if (loading || !books) {
     return (
       <div className={`${pageBg} min-h-[60vh] flex items-center justify-center`}>
-        <div className="text-[#E5BB70]">{tr("bible_loading", "Loading Bible…")}</div>
+        <div className="text-[color:var(--bible-gold)] min-h-11 min-w-11 grid place-items-center">{tr("bible_loading", "Loading Bible…")}</div>
       </div>
     );
   }
@@ -929,7 +932,7 @@ export function BibleScreen({ favoritesAccountId, t, language, initialRef, onIni
   );
 
   return (
-    <div className={`${pageBg}`}>
+    <div className={pageBg} data-no-main-swipe={showLangPicker || showReaderSettings || showBibleMenu || openNoteKey !== null || actionVerse !== null || selectedVerses.size > 0 ? "" : undefined}>
       {favoritesSaveError && <p role="alert" className="mx-4 mt-3 text-sm">{tr("bible_favorites_save_error", "Favorites could not be saved. Try again.")}</p>}
       {!showReaderSettings && audioUnavailable && <div className="mx-4 mt-3">{audioError}</div>}
       <div>
@@ -949,7 +952,7 @@ export function BibleScreen({ favoritesAccountId, t, language, initialRef, onIni
 
                 <button
                   onClick={() => setView("favorites")}
-                  className={`border rounded-xl px-4 py-3 text-[#E5BB70] ${card}`}
+                  className={`border rounded-xl px-4 py-3 text-[color:var(--bible-gold)] ${card}`}
                 >
                   <Star className="w-4 h-4" />
                 </button>
@@ -1017,7 +1020,7 @@ export function BibleScreen({ favoritesAccountId, t, language, initialRef, onIni
                       setView("chapters");
                     }
                   }}
-                  className="text-[#E5BB70] shrink-0 min-w-[44px] min-h-[44px] flex items-center justify-center -ml-2"
+                  className="text-[color:var(--bible-gold)] shrink-0 min-w-[44px] min-h-[44px] flex items-center justify-center -ml-2"
                   aria-label={tr("back", "Back")}
                 >
                   <ArrowLeft className="w-5 h-5" />
@@ -1027,7 +1030,7 @@ export function BibleScreen({ favoritesAccountId, t, language, initialRef, onIni
                 </h2>
                 <button
                   onClick={() => setShowBibleMenu(true)}
-                  className="text-[#E5BB70] shrink-0 min-w-[44px] min-h-[44px] flex items-center justify-center -mr-2"
+                  className="text-[color:var(--bible-gold)] shrink-0 min-w-[44px] min-h-[44px] flex items-center justify-center -mr-2"
                   aria-label={tr("bible_action_menu", "Menu")}
                 >
                   <Menu className="w-6 h-6" />
@@ -1044,7 +1047,7 @@ export function BibleScreen({ favoritesAccountId, t, language, initialRef, onIni
                     className={`w-full min-h-[44px] rounded-lg border px-3 text-sm font-semibold flex items-center justify-center gap-2 ${
                       isDay
                         ? "bg-[#FAF1E6] border-[#E9CEA8] text-[#6F263E]"
-                        : "bg-[#5C061F]/10 border-[#E5BB70]/30 text-[#E5BB70]"
+                        : "bg-[#5C061F]/10 border-[#E5BB70]/30 text-[color:var(--bible-gold)]"
                     }`}
                   >
                     <ArrowLeft className="w-4 h-4" />
@@ -1120,10 +1123,10 @@ export function BibleScreen({ favoritesAccountId, t, language, initialRef, onIni
                       <sup
                         onClick={(e) => { e.stopPropagation(); toggleSelectVerse(index); }}
                         className="mr-1 align-super cursor-pointer"
-                        style={{ fontSize: "12px", fontWeight: 700, color: "#E5BB70", lineHeight: 1 }}
+                        style={{ fontSize: "12px", fontWeight: 700, color: "var(--bible-gold)", lineHeight: 1 }}
                       >
                         {verseNumber}
-                        {hasNote && <span className="ml-0.5 text-[#E5BB70]">•</span>}
+                        {hasNote && <span className="ml-0.5 text-[color:var(--bible-gold)]">•</span>}
                       </sup>
                       {text}
                     </p>
@@ -1211,7 +1214,7 @@ export function BibleScreen({ favoritesAccountId, t, language, initialRef, onIni
                         </div>
                       ) : (
                         <>
-                          <p className="text-[#E5BB70] text-xs font-bold mb-1">
+                          <p className="text-[color:var(--bible-gold)] text-xs font-bold mb-1">
                             {bookName(result.book)} {result.cIdx + 1}
                             {result.vIdx != null ? `:${result.vIdx + 1}` : ""}
                           </p>
@@ -1247,7 +1250,7 @@ export function BibleScreen({ favoritesAccountId, t, language, initialRef, onIni
 
               {favorites.map((favorite, index) => (
                 <div key={index} className={`rounded-xl border p-4 ${card}`}>
-                  <p className="text-[#E5BB70] text-xs font-bold mb-1.5">
+                  <p className="text-[color:var(--bible-gold)] text-xs font-bold mb-1.5">
                     {favorite.book} {favorite.chapter}{favorite.verse === null ? "" : `:${favorite.verse}`} · {favorite.translation.toUpperCase()}
                   </p>
 
@@ -1259,7 +1262,7 @@ export function BibleScreen({ favoritesAccountId, t, language, initialRef, onIni
                   ) : <p className="text-[15px] leading-relaxed">{favorite.text}</p>}
 
                   <div className="flex items-center justify-end gap-4 mt-3">
-                    <button onClick={() => toggleFavorite(favorite)} aria-label={tr("bible_remove_saved", "Remove from Bible favorites")} className="min-h-11 rounded-lg px-3 text-[#E5BB70]">
+                    <button onClick={() => toggleFavorite(favorite)} aria-label={tr("bible_remove_saved", "Remove from Bible favorites")} className="min-h-11 rounded-lg px-3 text-[color:var(--bible-gold)]">
                       <Star className="w-5 h-5" fill="currentColor" />
                     </button>
                   </div>
@@ -1282,7 +1285,7 @@ export function BibleScreen({ favoritesAccountId, t, language, initialRef, onIni
             }`}
           >
             <div className="flex items-center gap-2 mb-3">
-              <BookOpen className="w-5 h-5 text-[#E5BB70]" />
+              <BookOpen className="w-5 h-5 text-[color:var(--bible-gold)]" />
               <h3 className="text-[18px] font-semibold">{tr("bible_translation", "Bible Translation")}</h3>
             </div>
 
@@ -1325,7 +1328,7 @@ export function BibleScreen({ favoritesAccountId, t, language, initialRef, onIni
             }`}
           >
             <div className="flex items-center gap-2 mb-4">
-              <Type className="w-5 h-5 text-[#E5BB70]" />
+              <Type className="w-5 h-5 text-[color:var(--bible-gold)]" />
               <h3 className="text-[18px] font-semibold">{tr("bible_reading_settings", "Reading Settings")}</h3>
             </div>
 
@@ -1471,7 +1474,7 @@ export function BibleScreen({ favoritesAccountId, t, language, initialRef, onIni
                     isDay ? "hover:bg-zinc-100" : "hover:bg-zinc-900"
                   }`}
                 >
-                  <span className="text-[#E5BB70]">{item.icon}</span>
+                  <span className="text-[color:var(--bible-gold)] min-h-11 min-w-11 grid place-items-center">{item.icon}</span>
                   <span className="text-[15px] font-medium">{item.label}</span>
                 </button>
               ))}
@@ -1494,7 +1497,7 @@ export function BibleScreen({ favoritesAccountId, t, language, initialRef, onIni
             style={{ maxHeight: "70vh" }}
           >
             <div className="flex items-center gap-2">
-              <StickyNote className="w-5 h-5 text-[#E5BB70]" />
+              <StickyNote className="w-5 h-5 text-[color:var(--bible-gold)]" />
               <h3 className="text-[18px] font-semibold">{tr("bible_note", "Note")}</h3>
             </div>
 
@@ -1553,7 +1556,7 @@ export function BibleScreen({ favoritesAccountId, t, language, initialRef, onIni
                 </p>
                 <button
                   onClick={clearSelection}
-                  className="text-[#E5BB70] min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-end"
+                  className="text-[color:var(--bible-gold)] min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-end"
                   aria-label={tr("bible_clear_selection", "Clear selection")}
                 >
                   <X className="w-5 h-5" />
@@ -1637,7 +1640,7 @@ export function BibleScreen({ favoritesAccountId, t, language, initialRef, onIni
                         (item as any).disabled ? "opacity-30" : isDay ? "hover:bg-zinc-100" : "hover:bg-zinc-900"
                       }`}
                     >
-                      <span className="text-[#E5BB70]">{item.icon}</span>
+                      <span className="text-[color:var(--bible-gold)] min-h-11 min-w-11 grid place-items-center">{item.icon}</span>
                       <span className="text-[11px] font-medium">{item.label}</span>
                     </button>
                   ));
@@ -1656,7 +1659,7 @@ export function BibleScreen({ favoritesAccountId, t, language, initialRef, onIni
               isDay ? "bg-white text-zinc-950" : "bg-zinc-950 text-white"
             }`}
           >
-            <p className="text-[#E5BB70] text-xs font-bold uppercase tracking-wider mb-1">
+            <p className="text-[color:var(--bible-gold)] text-xs font-bold uppercase tracking-wider mb-1">
               {bookName(currentBook)} {chapterIdx + 1}:{actionVerse + 1}
             </p>
             <p className="text-sm text-zinc-500 mb-4 line-clamp-2">{currentVerses[actionVerse]}</p>
@@ -1716,7 +1719,7 @@ export function BibleScreen({ favoritesAccountId, t, language, initialRef, onIni
                     isDay ? "hover:bg-zinc-100" : "hover:bg-zinc-900"
                   }`}
                 >
-                  <span className="text-[#E5BB70]">{item.icon}</span>
+                  <span className="text-[color:var(--bible-gold)] min-h-11 min-w-11 grid place-items-center">{item.icon}</span>
                   <span className="text-[15px] font-medium">{item.label}</span>
                 </button>
               ))}

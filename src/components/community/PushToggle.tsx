@@ -135,6 +135,7 @@ export default function PushToggle({ lang = "en" as Lang }: { lang?: Lang }) {
         </div>
         <Switch
           aria-label={L("Allow alerts on this device", "Permitir alertas en este dispositivo", "Permitir alertas neste dispositivo")}
+          className="data-[state=checked]:bg-[#A87528] data-[state=unchecked]:bg-[#606068] [&>span]:bg-white"
           checked={on}
           onCheckedChange={change}
           disabled={busy}

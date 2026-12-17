@@ -3,16 +3,16 @@
 // is combined with the selected country code (default +1 for US/Canada).
 
 export const COUNTRY_CODES = [
-  { code: "+1", label: "US/CA +1" },
-  { code: "+52", label: "MX +52" },
-  { code: "+34", label: "ES +34" },
-  { code: "+55", label: "BR +55" },
-  { code: "+351", label: "PT +351" },
-  { code: "+57", label: "CO +57" },
-  { code: "+54", label: "AR +54" },
-  { code: "+56", label: "CL +56" },
-  { code: "+51", label: "PE +51" },
-  { code: "+44", label: "UK +44" },
+  { code: "+1", label: "🇺🇸 🇨🇦 +1" },
+  { code: "+52", label: "🇲🇽 +52" },
+  { code: "+34", label: "🇪🇸 +34" },
+  { code: "+55", label: "🇧🇷 +55" },
+  { code: "+351", label: "🇵🇹 +351" },
+  { code: "+57", label: "🇨🇴 +57" },
+  { code: "+54", label: "🇦🇷 +54" },
+  { code: "+56", label: "🇨🇱 +56" },
+  { code: "+51", label: "🇵🇪 +51" },
+  { code: "+44", label: "🇬🇧 +44" },
 ];
 
 export const DEFAULT_COUNTRY_CODE = "+1";
