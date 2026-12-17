@@ -64,7 +64,7 @@ class PrayerBridgeViewController: CAPBridgeViewController {
 class AdminDeviceProofPlugin: CAPPlugin, CAPBridgedPlugin {
     let identifier = "AdminDeviceProofPlugin"
     let jsName = "AdminDeviceProof"
-    let pluginMethods = [
+    let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "getOrCreateKey", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "signChallenge", returnType: CAPPluginReturnPromise)
     ]
